@@ -34,6 +34,17 @@ uint8_t navigationButtons();
 // Audio initialization happens at boot; notes do not create playback tasks.
 void alertTone(uint16_t frequencyHz, uint16_t durationMs);
 bool alertAudioReady();
+// Alert loudness in percent, persisted in NVS. Only boards with a codec
+// (Wio Tracker L2 Pro) can adjust it; elsewhere it is fixed at 100.
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+bool alertVolumeAdjustable();
+uint8_t alertVolume();
+void setAlertVolume(uint8_t percent);
+#else
+inline bool alertVolumeAdjustable() { return false; }
+inline uint8_t alertVolume() { return 100; }
+inline void setAlertVolume(uint8_t) {}
+#endif
 float batteryVolts();
 // Call only while SX1262 is in standby/RX, with DIO2 RF-switch control set up.
 // Messaging installs a persistent RadioLib table to select CTX/CSD on TX.
