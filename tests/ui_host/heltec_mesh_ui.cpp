@@ -197,7 +197,7 @@ int main(int argc,char** argv) {
   tap(175,296,model);expect(sent.back().action==ui::Action::SaveMeshtasticSlot && sent.back().value==14,"slot saved explicitly");model.meshtastic_slot=14;
   const size_t beforeCancel=sent.size();tap(100,137,model);tap(145,164,model);tap(60,296,model);
   expect(page==Page::MeshSettings && sent.size()==beforeCancel && model.meshtastic_slot==14,"Cancel discards preview and preserves existing slot");
-  tap(100,167,model);expect(ui::mesh_settings::count(meshField,model)==3,"Heltec exposes both compatible US MeshCore profiles plus AUTO");
+  tap(100,167,model);expect(ui::mesh_settings::count(meshField,model)==4,"Heltec exposes all three compatible US MeshCore profiles plus AUTO");
   tap(100,155,model);capture(output,"mesh-meshcore",model);tap(175,296,model);
   expect(sent.back().action==ui::Action::SaveMeshCoreProfile && sent.back().text=="US-SOCAL","Heltec saves region-specific MeshCore selection");
   // Actual two-button navigation: next to the dwell row, select, next-page,

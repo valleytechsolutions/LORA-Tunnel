@@ -37,6 +37,11 @@ struct MeshCoreProfile {
 constexpr MeshCoreProfile meshCoreProfiles[] = {
   {"US","US-NARROW",910.525,62.5,7,5},
   {"US","US-SOCAL",927.875,62.5,7,5},
+  // Sacramento Valley / Sierra foothills community profile (SacMesh "SMF").
+  // Kept after US-NARROW so AUTO is unchanged. Sources (checked 2026-11-28):
+  // https://sacmesh.org/guides/smf-radio-settings/ (updated 2026-10-23)
+  // https://wiki.wcmesh.com/radio-settings ("Sacramento-Foothills" row)
+  {"US","US-SAC_FOOTHILLS",909.875,62.5,9,5},
   {"EU_868","EU_868-NARROW",869.618,62.5,8,8},
   {"EU_868","EU_868-SF7",869.618,62.5,7,5},
   {"EU_868","EU_868-LEGACY",869.525,250,11,5},
