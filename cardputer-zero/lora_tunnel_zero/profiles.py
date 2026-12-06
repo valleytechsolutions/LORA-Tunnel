@@ -105,6 +105,8 @@ PRESETS = {p.code: p for p in (
 MESHCORE = (
     ("US", "US-NARROW", 910.525, 62.5, 7, 5),
     ("US", "US-SOCAL", 927.875, 62.5, 7, 5),
+    # Sacramento Valley / Sierra foothills (SacMesh "SMF"); see docs/COMBINED_MESH.md.
+    ("US", "US-SAC_FOOTHILLS", 909.875, 62.5, 9, 5),
     ("US", "US-COSTA_RICA", 910.525, 125, 11, 5),
     ("EU_868", "EU_868-NARROW", 869.618, 62.5, 8, 8),
     ("EU_868", "EU_868-SF7", 869.618, 62.5, 7, 5),

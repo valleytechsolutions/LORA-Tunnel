@@ -44,6 +44,7 @@ The following MeshCore selections are included. `AUTO` chooses the first listed 
 | --- | --- | ---: | ---: | ---: | --- |
 | US / Canada | `US-NARROW` (`AUTO`) | 910.525 | 62.5 | 7 | 4/5 |
 | US / Canada | `US-SOCAL` | 927.875 | 62.5 | 7 | 4/5 |
+| US / Canada | `US-SAC_FOOTHILLS` | 909.875 | 62.5 | 9 | 4/5 |
 | Europe 868 | `EU_868-NARROW` (`AUTO`) | 869.618 | 62.5 | 8 | 4/8 |
 | Europe 868 | `EU_868-SF7` | 869.618 | 62.5 | 7 | 4/5 |
 | Europe 868 | `EU_868-LEGACY` | 869.525 | 250 | 11 | 4/5 |
@@ -51,6 +52,8 @@ The following MeshCore selections are included. `AUTO` chooses the first listed 
 | Australia / NZ 915 | `ANZ-NARROW` | 916.575 | 62.5 | 7 | 4/7 |
 | Australia / NZ 915 | `ANZ-MID` | 915.075 | 125 | 9 | 4/5 |
 | Australia / NZ 915 | `ANZ-NZ_NARROW` | 917.375 | 62.5 | 7 | 4/5 |
+
+`US-SAC_FOOTHILLS` is a community profile for the Sacramento Valley and Sierra foothills, taken from the [SacMesh SMF radio settings](https://sacmesh.org/guides/smf-radio-settings/) and the "Sacramento-Foothills" row of the [West Coast Mesh radio settings](https://wiki.wcmesh.com/radio-settings), both checked 2026-11-28. Community settings can change; confirm them against those pages before relying on this profile. Because it is SF9, the existing preamble rule in `include/lora_scan.h` gives it a 16-symbol preamble.
 
 These are receive presets derived from the [MeshCore FAQ](https://github.com/meshcore-dev/MeshCore/blob/81dbae592ffad40b4212bc0b37e82b38da08f4bc/docs/faq.md) and [Kismet channel reference](https://www.kismetwireless.net/docs/readme/datasources/lora-lorapipe/#channel-reference). Selection is checked against the target's supported band. The Cardputer U214 target is limited to 868–923 MHz; it cannot select `US-SOCAL`. Importing a valid Heltec configuration that requests an incompatible Cardputer frequency disables LoRa and preserves the rest of the configuration. Changing regions resets the MeshCore selection to `AUTO`; regions without an included MeshCore preset revert to Meshtastic mode.
 

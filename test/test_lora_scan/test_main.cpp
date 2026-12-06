@@ -19,6 +19,12 @@ void test_presets_are_region_scoped_and_snapshot_is_complete() {
   TEST_ASSERT_NULL(meshCoreProfile(nullptr));TEST_ASSERT_NULL(meshCoreProfile("US",nullptr));
   const auto* legacy=meshCoreProfile("EU_868","EU_868-LEGACY");
   TEST_ASSERT_NOT_NULL(legacy);TEST_ASSERT_EQUAL_UINT16(16,snapshot(*legacy).preamble_symbols);
+  const auto* sac=meshCoreProfile("US","US-SAC_FOOTHILLS");
+  TEST_ASSERT_NOT_NULL(sac);TEST_ASSERT_TRUE(std::fabs(sac->frequency_mhz-909.875)<.000001);
+  const auto sacSnapshot=snapshot(*sac);
+  TEST_ASSERT_EQUAL_UINT8(9,sacSnapshot.sf);TEST_ASSERT_EQUAL_UINT8(5,sacSnapshot.cr);
+  TEST_ASSERT_TRUE(sacSnapshot.bandwidth_khz==62.5f);TEST_ASSERT_EQUAL_UINT16(16,sacSnapshot.preamble_symbols);
+  TEST_ASSERT_NULL(meshCoreProfile("ANZ","US-SAC_FOOTHILLS"));
   for(const auto& p:meshCoreProfiles) {
     TEST_ASSERT_NOT_NULL(meshCoreProfile(p.region,p.name));
     const auto* region=tunnel::lora_profiles::find(p.region);
