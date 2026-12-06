@@ -127,7 +127,7 @@ class Home(Screen):
         ("N", "Nodes", "nodes"),
         ("P", "Packets", "scan"),
         ("S", "Sessions", "folder"),
-        ("C", "Settings", "sliders"),
+        ("V", "Settings", "sliders"),
         ("H", "Help", "keyboard"),
     ]
     COLUMNS = 4
@@ -388,7 +388,7 @@ class Packets(Screen, ListMixin):
         self.follow = True
 
     def hints(self, app):
-        return [("Enter", "Details"), ("F", "Follow " + ("on" if self.follow else "off")), ("Esc", "Back")]
+        return [("Enter", "Details"), ("L", "Follow " + ("on" if self.follow else "off")), ("Esc", "Back")]
 
     def render(self, c, app):
         items = list(app.engine.recent)
@@ -408,7 +408,7 @@ class Packets(Screen, ListMixin):
             self.follow = self.index == 0
         elif key == "ENTER" and items:
             app.push(PacketDetail(items[self.index]))
-        elif key == "F":
+        elif key == "L":
             self.follow = not self.follow
         else:
             return super().handle(key, app)
@@ -750,7 +750,7 @@ class Messages(Screen):
             self.tab = (self.tab + (1 if key == "RIGHT" else -1)) % len(tabs)
             self.top = 0
             return True
-        if key in ("ENTER", "C"):
+        if key in ("ENTER", "W"):
             current = tabs[min(self.tab, len(tabs) - 1)]
             app.write_message(current)
             return True
@@ -1124,24 +1124,24 @@ class Help(Details):
     def rows(self, app):
         return [
             ("", "Anywhere", GREEN),
-            ("; . , /", "Up, Down, Left, Right (arrow keys work too)"),
+            ("F X Z C", "Up, Down, Left, Right (no Fn needed)"),
             ("Enter", "Open, select, send"),
             ("` or Esc", "Back"),
             ("Space", "Radio on/off from Home or Wardrive"),
             ("", "Home", GREEN),
             ("W R M N", "Wardrive, Recon, Messages, Nodes"),
-            ("P S C H", "Packets, Sessions, Settings, Help"),
+            ("P S V H", "Packets, Sessions, Settings, Help"),
             ("", "Wardrive", GREEN),
             ("Space", "Wardrive LoRa, Wi-Fi and BLE together (Settings → Wi-Fi / BLE)"),
             ("← →", "Hop to the previous or next profile"),
             ("R  M", "Region, scan mode (when stopped)"),
             ("", "Recon", GREEN),
             ("Space", "Start or stop Recon (runs beside Wardrive)"),
-            ("A  S  C", "Show all devices, change sort, pick categories"),
-            ("Enter  F", "Device details, then F to find it by signal"),
+            ("A  S  G", "Show all devices, change sort, pick categories"),
+            ("Enter  G", "Device details, then G to find it by signal"),
             ("", "Messages", GREEN),
             ("← →", "Pick a channel tab"),
-            ("Enter", "Write; Tab changes channel; Enter sends"),
+            ("Enter  W", "Write; Tab changes channel; Enter sends"),
             ("", "Transmit stays off until you turn it on. You're responsible for local radio rules.", MUTED),
             ("", "Sessions", GREEN),
             ("E  D", "Export CSV/KML, delete"),
