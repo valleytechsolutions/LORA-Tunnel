@@ -242,7 +242,7 @@ class ReconUITests(unittest.TestCase):
         app.screen.handle(ScriptedInput(["ENTER"]).queue[0], app)
         self.assertIsInstance(app.screen, recon_screens.ReconDetail)
         app.compose()
-        app.screen.handle(ScriptedInput(["F"]).queue[0], app)
+        app.screen.handle(ScriptedInput(["G"]).queue[0], app)
         self.assertIsInstance(app.screen, recon_screens.Finder)
         app.compose()
         app.open("Wardrive")

@@ -93,20 +93,20 @@ Recon runs alongside LoRa capture. It scans Wi-Fi through NetworkManager (or `iw
 
 ## Controls
 
-The CardputerZero keyboard works like the Cardputer ADV build: `;` `.` `,` `/` are Up, Down, Left and Right, and `` ` `` is Escape. Real arrow keys work too.
+The arrow keys printed on `F` `X` `Z` `C` are Up, Down, Left and Right, and they work without `Fn` everywhere except text fields, where they type letters. As on the Cardputer ADV build, `;` `.` `,` `/` are also Up, Down, Left and Right, and `` ` `` is Escape. A USB keyboard's arrow keys work too; its letters stay letters.
 
 | Key | Action |
 | --- | --- |
 | `Space` | Start or stop wardriving (LoRa, plus Wi-Fi and BLE), from Home or Wardrive |
 | `Enter` / `Esc` | Open / back |
 | `W` `R` `M` `N` | Jump to Wardrive, Recon, Messages, Nodes |
-| `P` `S` `C` `H` | Jump to Packets, Sessions, Settings, Help |
+| `P` `S` `V` `H` | Jump to Packets, Sessions, Settings, Help |
 | `←` `→` | Hop to the previous or next profile while capturing |
 | `S` on Nodes | Change the sort order (recent, signal, count) |
 | `Space` on Recon | Start or stop Recon |
-| `A` / `S` / `C` on Recon | Show all devices / change sort / pick categories |
-| `F` on a Recon device | Signal finder |
-| `Enter` on Messages | Write a message (`Tab` changes channel, `Enter` sends) |
+| `A` / `S` / `G` on Recon | Show all devices / change sort / pick categories |
+| `G` on a Recon device | Signal finder |
+| `Enter` or `W` on Messages | Write a message (`Tab` changes channel, `Enter` sends) |
 | `E` / `D` on a session | Export / delete |
 
 **Help** on the Home screen lists every key.

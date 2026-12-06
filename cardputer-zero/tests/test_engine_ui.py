@@ -115,6 +115,23 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(keys.translate(30, 1).char, "A")
         self.assertIsNone(keys.translate(30, 0))                  # releases ignored
 
+    def test_builtin_printed_arrows_need_no_fn(self):
+        keys = EvdevInput(paths=[])
+        arrows = {33: "UP", 45: "DOWN", 44: "LEFT", 46: "RIGHT"}  # F X Z C
+        for code, name in arrows.items():
+            self.assertEqual(keys.translate(code, 1).name, name)
+            self.assertTrue(keys.translate(code, 2).repeat)
+        keys.translate(464, 1)                                    # Fn held still navigates
+        self.assertEqual(keys.translate(46, 1).name, "RIGHT")
+        keys.translate(464, 0)
+        usb = [keys.translate(code, 1, builtin=False).name for code in arrows]
+        self.assertEqual(usb, ["F", "X", "Z", "C"])               # a USB keyboard's letters stay letters
+        keys.translate(29, 1)                                     # Ctrl turns the arrows off
+        self.assertEqual(keys.translate(46, 1).name, "C")
+        keys.translate(29, 0)
+        keys.text_mode = True                                     # text fields type the letters
+        self.assertEqual("".join(keys.translate(code, 1).char for code in arrows), "fxzc")
+
     def test_builtin_sym_layer_types_every_symbol(self):
         from lora_tunnel_zero.ui.keys import SYM_CHARS
         keys = EvdevInput(paths=[])
