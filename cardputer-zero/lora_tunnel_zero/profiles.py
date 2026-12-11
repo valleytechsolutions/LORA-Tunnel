@@ -10,8 +10,10 @@ from dataclasses import asdict, dataclass, replace
 
 # Cap LoRa-1262 (U214) usable band. Profiles whose occupied bandwidth falls
 # outside it are listed but not selectable, rather than silently clamped.
+# The top reaches just past the MeshCore channel used at 923.125 MHz (Brazil
+# and parts of Australia), still short of Japan's Meshtastic slot at 923.375.
 HARDWARE_MIN_MHZ = 868.0
-HARDWARE_MAX_MHZ = 923.0
+HARDWARE_MAX_MHZ = 923.2
 
 MESHTASTIC_SYNC = 0x2B
 MESHCORE_SYNC = 0x12
