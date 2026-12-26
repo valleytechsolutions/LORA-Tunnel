@@ -36,6 +36,7 @@ TaskHandle_t uiTask=nullptr;
 void* scratchMemory=nullptr;
 size_t scratchBytes=0;
 bool buffered=false, dirty=true, splashShown=false, onboarded=false;
+bool restoreAfterUpload=false;
 bool regionOnboarding=false;
 uint32_t splashAt=0, paintedAt=0;
 uint32_t inputAt=0, inputMaximum=0, latencySamples[64]{};
@@ -457,6 +458,31 @@ void present() {
 }
 
 namespace ui {
+static void attachCanvas() {
+  if(!pixels)pixels=heap_caps_malloc(WIDTH*HEIGHT,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
+  buffered=pixels!=nullptr;
+  if(buffered) {canvas.setColorDepth(8);canvas.setBuffer(pixels,WIDTH,HEIGHT,8);}
+  gfx().setFont(&lgfx::fonts::Font0);
+  gfx().setTextWrap(false,false);
+  dirty=true;
+}
+
+void prepareForUpload() {
+  if(!buffered || scratchMemory || xTaskGetCurrentTaskHandle()!=uiTask)return;
+  // Cardputer ADV has no PSRAM. Return one contiguous 32,400-byte allocation to the
+  // heap before Wi-Fi/TLS starts, keeping the keyboard and Cancel available.
+  hw::display().waitDMA();
+  hw::display().waitDisplay();
+  canvas.deleteSprite();
+  heap_caps_free(pixels);
+  pixels=nullptr;
+  buffered=false;
+  restoreAfterUpload=true;
+  hw::display().setFont(&lgfx::fonts::Font0);
+  hw::display().setTextWrap(false,false);
+  dirty=true;
+}
+
 void begin(Handler onAction) {
   if(scratchMemory)return;
   uiTask=xTaskGetCurrentTaskHandle();
@@ -465,11 +491,7 @@ void begin(Handler onAction) {
   messageState=ui::messages::State{};messageEditor=false;
   dirty=true;splashShown=onboarded=false;regionOnboarding=false;eraseInput();
   inputPending=false;inputMaximum=latencyCount=latencyNext=latencyTotal=0;
-  if(!pixels)pixels=heap_caps_malloc(WIDTH*HEIGHT,MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT);
-  buffered=pixels!=nullptr;
-  if(buffered) {canvas.setColorDepth(8);canvas.setBuffer(pixels,WIDTH,HEIGHT,8);}
-  gfx().setFont(&lgfx::fonts::Font0);gfx().setTextWrap(false,false);
-
+  attachCanvas();
 }
 void setConfigScratchGuard(ConfigScratchGuard guard) {
   if(!scratchMemory && uiTask && xTaskGetCurrentTaskHandle()==uiTask)configScratchGuard=guard;
@@ -550,6 +572,11 @@ bool allowsBackgroundUpload() {return !scratchMemory && page!=Page::Messages && 
 bool allowsUploadJobPolling() {return !scratchMemory && page!=Page::Messages && page!=Page::Edit && page!=Page::Credentials && page!=Page::Power && page!=Page::MeshSettings && page!=Page::MeshChoice;}
 void tick(const Model& model) {
   if(scratchMemory)return;
+  if(restoreAfterUpload && !model.upload_busy &&
+      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT)>=WIDTH*HEIGHT) {
+    attachCanvas();
+    restoreAfterUpload=!buffered;
+  }
   if(!splashShown) {splash();batteryIndicator(estimatedBatteryPercent(model.battery));present();splashShown=true;splashAt=millis();return;}
   const uint32_t now=millis();if(now-splashAt<1000)return;
   if(!onboarded) {onboarded=true;if(!model.region_selection_made)openRegions(model,true);}

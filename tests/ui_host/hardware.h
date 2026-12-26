@@ -49,6 +49,7 @@ class LGFX_Sprite:public LovyanGFX {
 public:
   void setColorDepth(int) {}
   void setPsram(bool) {}
+  void deleteSprite() {framebuffer=nullptr;commands.clear();}
   void setBuffer(void* buffer,int w,int h,int) {framebuffer=static_cast<uint8_t*>(buffer);width=w;height=h;}
   void* createSprite(int w,int h) {width=w;height=h;return this;}
   void pushSprite(LovyanGFX* target,int x,int y) {

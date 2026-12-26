@@ -74,6 +74,10 @@ that cleanup; a failed restoration blocks capture before a session is opened.
 Worker creation failure sends no data and still restores BLE after a successful
 pause. Heltec keeps its existing BLE lifetime.
 
+On the Cardputer ADV, the screen draws directly to the panel during network uploads. This releases the 32,400-byte framebuffer before Wi-Fi and HTTPS need memory. The UI restores it when the worker is done and a contiguous block is available. The keyboard and Cancel control work during the upload. A TLS allocation failure reports low memory and follows the bounded retry policy.
+
+The worker reads JSONL in bounded blocks and regularly sleeps one scheduler tick outside the SD lock. This also covers oversized or skipped records. If a software or watchdog reset interrupts an upload, automatic uploads pause on restart. Choose **Upload now** for the affected service after checking the connection, or change the upload settings to resume. Original sessions and receipt checkpoints stay on the card.
+
 Each Cardputer BLE transition has an independent 15-second recovery timer,
 armed only at stopped/saved boundaries. A timeout emits an explicit nonsecret
 `LT BLE transition_timeout=... failed=1` diagnostic and restarts into idle

@@ -45,6 +45,10 @@ enum class Action { ToggleSession, ToggleMode, SaveCredential, RetryStorage, Tog
 // bounded action queue immediately; do not access SD, radio, or draw here.
 using Handler = void (*)(Action, int, const char*);
 void begin(Handler handler);
+#if defined(LORA_TUNNEL_CARDPUTER_ADV)
+// Main task only. Render directly until the upload worker has released its heap.
+void prepareForUpload();
+#endif
 // Cardputer-only temporary use of the existing RGB332 pixels, never a second
 // framebuffer or heap fallback. The main task installs an authoritative idle
 // guard before configuration operations. A lease suppresses drawing/input until

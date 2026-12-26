@@ -278,5 +278,17 @@ int main(int argc,char** argv) {
   expect(ui::inputLatencyMaxMs()>=45,"input latency includes queued time before draw");
   expect(latencyCount==64,"latency sample storage stays bounded after many key events");
   expect(ui::inputLatencyP95Ms()<=ui::inputLatencyMaxMs(),"latency percentile bounded by maximum");
+  const auto waits=hw::display().dmaWaits;
+  ui::prepareForUpload();
+  expect(!pixels&&!buffered&&!canvas.framebuffer&&hw::display().dmaWaits>waits,"upload releases the idle canvas after pending DMA");
+  model.upload_busy=true;hw::display().commands.clear();ui::tick(model);
+  expect(!hw::display().commands.empty()&&!pixels,"direct rendering stays available during HTTPS");
+  model.upload_busy=false;hostLargestBlock=16000;ui::tick(model);
+  expect(!buffered&&!ui::acquireConfigScratch(16896),"fragmented heap leaves the display usable and denies a scratch lease");
+  hostLargestBlock=50000;ui::tick(model);
+  expect(buffered&&canvas.framebuffer==pixels&&!restoreAfterUpload,"canvas restored after the worker releases memory");
+  borrowed=ui::acquireConfigScratch(16896);
+  expect(borrowed!=nullptr,"settings can use the restored framebuffer");
+  ui::releaseConfigScratch(borrowed);
   std::cout<<"Cardputer UI: "<<assertions<<" checks passed; all draw bounds checked. Synthetic previews only.\n";
 }
