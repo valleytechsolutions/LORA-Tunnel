@@ -4,6 +4,7 @@
 #include <Wire.h>
 #include <ESP_I2S.h>
 #include <algorithm>
+#include <math.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
@@ -12,11 +13,19 @@ namespace wio_audio {
 namespace {
 constexpr uint32_t SampleRate = 16000;
 constexpr uint32_t StopTask = UINT32_MAX;
+// Chime voice: 3 ms attack, gentle exponential decay, 6 ms release, with a
+// soft octave partial so the small speaker sounds less like a test tone.
+constexpr uint32_t AttackFrames = SampleRate * 3 / 1000;
+constexpr uint32_t ReleaseFrames = SampleRate * 6 / 1000;
+constexpr float DecayPerFrame = 0.99985f; // ~0.4 s time constant.
+constexpr float FullScale = 14000.0f;
+constexpr float TwoPi = 6.28318531f;
 I2SClass i2s;
 TaskHandle_t worker = nullptr;
 SemaphoreHandle_t stopped = nullptr;
 StaticSemaphore_t stopStorage;
 bool (*speakerPower)(bool) = nullptr;
+volatile uint8_t volumePercent = 75;
 
 bool codec(uint8_t reg, uint8_t value) {
   Wire.beginTransmission(0x18);
@@ -45,17 +54,26 @@ void play(void *) {
   // note-off command can mute the entire note before it reaches the ES8311.
   constexpr size_t BlockFrames=64;
   constexpr uint32_t TailFrames=SampleRate*150/1000;
-  uint32_t remaining=0, tail=0, phase=0, step=0, played=0, command=0;
+  uint32_t remaining=0, tail=0, played=0, command=0;
+  float phase=0.0f, step=0.0f, decay=1.0f, level=0.0f;
   bool powered=false;
   int16_t samples[BlockFrames*2]{};
   for (;;) {
     if (xTaskNotifyWait(0, UINT32_MAX, &command, powered ? 0 : portMAX_DELAY) == pdTRUE) {
       if (command == StopTask) break;
       const uint32_t hz=command >> 16;
-      remaining=hz ? (command & 0xffff)*SampleRate/1000 : 0;
+      if (!hz) {
+        remaining=std::min(remaining,ReleaseFrames); // Fade instead of clicking.
+        continue;
+      }
+      remaining=(command & 0xffff)*SampleRate/1000;
       if (remaining) {
-        step=uint32_t((uint64_t(hz)<<32)/SampleRate);
-        phase=played=0;
+        step=TwoPi*hz/SampleRate;
+        phase=0.0f;
+        played=0;
+        decay=1.0f;
+        const float v=volumePercent/100.0f;
+        level=FullScale*v*v;
         tail=TailFrames;
         if (!powered) {
           memset(samples,0,sizeof(samples));
@@ -70,10 +88,13 @@ void play(void *) {
     for (size_t i=0;i<BlockFrames;++i) {
       int16_t value=0;
       if (remaining) {
-        const uint32_t ramp=std::min<uint32_t>(32,std::min(played,remaining));
-        const int amplitude=int(ramp)*320;
-        value=(phase & 0x80000000U) ? amplitude : -amplitude;
+        float envelope=decay;
+        if (played<AttackFrames) envelope*=float(played)/AttackFrames;
+        if (remaining<ReleaseFrames) envelope*=float(remaining)/ReleaseFrames;
+        value=int16_t(level*envelope*(sinf(phase)+0.25f*sinf(2.0f*phase))/1.25f);
         phase+=step;
+        if (phase>=TwoPi) phase-=TwoPi;
+        decay*=DecayPerFrame;
         ++played;
         --remaining;
       } else if (tail) {
@@ -111,6 +132,7 @@ void tone(uint16_t hz, uint16_t durationMs) {
   if (worker)
     xTaskNotify(worker, (uint32_t(hz) << 16) | durationMs, eSetValueWithOverwrite);
 }
+void setVolume(uint8_t percent) { volumePercent = std::min<uint8_t>(100, std::max<uint8_t>(10, percent)); }
 void end() {
   if (!worker)
     return;

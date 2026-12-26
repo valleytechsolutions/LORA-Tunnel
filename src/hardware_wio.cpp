@@ -3,6 +3,7 @@
 #include "board_config.h"
 #include "button_input.h"
 #include "wio_audio.h"
+#include <Preferences.h>
 #include <Wire.h>
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
@@ -16,6 +17,7 @@ constexpr uint8_t TouchReset = 8, GpsReset = 9, Otg = 11, Amp = 12, GpsPower = 1
 SPIClass radioBus(FSPI);
 tunnel::ButtonInput user, wake(false);
 bool initialized = false, hardwareReady = false, touchReady = false;
+uint8_t volumePercent = 75;
 uint16_t outputs = 0xffff, directions = 0xffff;
 
 bool writeReg(uint8_t dev, uint8_t reg, uint8_t value) {
@@ -158,6 +160,13 @@ bool begin() {
   touchReady = readBytes(Touch, productReg, 2, id, 4) && id[0] == '9' && id[1] == '1' && id[2] == '1';
   const bool spi = radioBus.begin(board::LORA_SCK, board::LORA_MISO, board::LORA_MOSI, board::LORA_CS);
   const bool audio = wio_audio::begin([](bool on) { return output(Amp, on); });
+  Preferences prefs;
+  if (prefs.begin("lt-audio", true)) {
+    volumePercent = prefs.getUChar("volume", volumePercent);
+    prefs.end();
+  }
+  volumePercent = volumePercent < 10 ? 10 : volumePercent > 100 ? 100 : volumePercent;
+  wio_audio::setVolume(volumePercent);
   Serial.printf("LT HARDWARE target=%s lcd=%d touch=%d spi=%d audio=%d\n", board::TARGET_ID, lcd,
                 touchReady, spi, audio);
   hardwareReady = lcd && spi;
@@ -225,6 +234,17 @@ uint8_t navigationButtons() {
 }
 void alertTone(uint16_t hz, uint16_t ms) { wio_audio::tone(hz, ms); }
 bool alertAudioReady() { return wio_audio::ready(); }
+bool alertVolumeAdjustable() { return wio_audio::ready(); }
+uint8_t alertVolume() { return volumePercent; }
+void setAlertVolume(uint8_t percent) {
+  volumePercent = percent < 10 ? 10 : percent > 100 ? 100 : percent;
+  wio_audio::setVolume(volumePercent);
+  Preferences prefs;
+  if (prefs.begin("lt-audio", false)) {
+    prefs.putUChar("volume", volumePercent);
+    prefs.end();
+  }
+}
 float batteryVolts() {
   Wire.beginTransmission(BatteryAdc);
   Wire.write(1);

@@ -1,6 +1,6 @@
 # Recon detection sounds
 
-Wio Tracker L2 Pro and Cardputer ADV use their onboard speakers, Heltec V4 uses its buzzer, and CardputerZero uses ALSA. Open **Settings → Alert sounds** (CardputerZero **Settings → Preview alert sound**) and play **Axon siren** to test the output. A preview works from idle and leaves the Recon mute setting and alert history alone.
+Wio Tracker L2 Pro and Cardputer ADV use their onboard speakers, Heltec V4 uses its buzzer, and CardputerZero uses ALSA. Open **Settings → Alert sounds** (CardputerZero **Settings → Preview alert sound**) and play **Axon siren** to test the output. A preview works from idle and leaves the Recon mute setting and alert history alone. On the Wio Tracker L2 Pro, **VOLUME** on that page, or beneath **MUTE** on the Recon page, opens a slider that sets the alert level from 10 to 100 percent. The level is saved across reboots. Other boards have no volume setting.
 
 The catalog includes all 26 audible defaults from Dragon Detector. Recon maps the existing classification to a cue when it meets the configured alert threshold. Explicit Axon or TASER evidence in the body-camera category selects the alternating 880 Hz / 1760 Hz siren. Other body-camera evidence plays a separate cue. The Dragon Detector Axon melody is also available in the gallery. A match describes the radio evidence observed. The recording state and operator are unknown.
 

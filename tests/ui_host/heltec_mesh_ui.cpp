@@ -27,8 +27,10 @@ void paint(const ui::Model& model) {
   else if(page==Page::Keyboard)drawKeyboard();
   else if(page==Page::Settings)settings(model);
   else if(page==Page::AlertSounds)alertSounds();
+  else if(page==Page::Recon)recon(model);
   else if(page==Page::MeshSettings)meshSettings(model);
   else meshChoices(model);
+  if(volumeDialog)volumePopup();
   drawFocus(model);
 }
 void capture(const char* directory,const char* name,const ui::Model& model) {
@@ -165,6 +167,56 @@ void messagingChecks(const char* output,ui::Model& m) {
   messageState.screen=Screen::Chat;press(hw::Back,m);m.messages={};m.running=true;tap(100,260,m);tap(100,105,m);expect(messageState.screen==Screen::Mode&&sent.back().action==ui::Action::StopCapture,"active capture offers explicit stop/save before starting chat");press(hw::Back,m);m.running=false;messageEditor=false;
 }
 }
+bool textOverlaps() {
+  const auto& c=gfx().commands;
+  for(size_t i=0;i<c.size();++i)for(size_t j=i+1;j<c.size();++j) {
+    if(c[i].kind!="text"||c[j].kind!="text"||!c[i].w||!c[j].w)continue;
+    if(c[i].x<c[j].x+c[j].w&&c[j].x<c[i].x+c[i].w&&c[i].y<c[j].y+c[j].h&&c[j].y<c[i].y+c[i].h) {
+      std::cerr<<"overlap: \""<<c[i].text<<"\" @"<<c[i].x<<","<<c[i].y<<" / \""<<c[j].text<<"\" @"<<c[j].x<<","<<c[j].y<<"\n";return true;
+    }
+  }
+  return false;
+}
+void volumeSliderChecks(const char* output,const ui::Model& m,const char* preview) {
+  const auto before=sent.size();
+  expect(volumeDialog&&screenHas("ALERT VOLUME")&&screenHas("75%"),"volume button opens the slider");
+  {Rect targets[MAX_TARGETS];expect(focusTargets(m,targets)==3,"slider focuses only - / DONE / +");}
+  capture(output,preview,m);
+  hw::hostToneHz=0;tap(SLIDER_X+SLIDER_W,SLIDER_Y,m);expect(hw::alertVolume()==100&&screenHas("100%")&&hw::hostToneHz,"tapping the track end sets 100% with a preview");
+  tap(SLIDER_X,SLIDER_Y,m);expect(hw::alertVolume()==10,"tapping the track start sets the minimum");
+  tap(SLIDER_X+SLIDER_W/2,SLIDER_Y,m);expect(hw::alertVolume()==55,"tapping mid-track sets the middle level");
+  tap(VOLUME_UP.x+5,VOLUME_UP.y+5,m);expect(hw::alertVolume()==65,"+ raises the volume");
+  tap(VOLUME_DOWN.x+5,VOLUME_DOWN.y+5,m);tap(VOLUME_DOWN.x+5,VOLUME_DOWN.y+5,m);expect(hw::alertVolume()==45,"- lowers the volume");
+  for(int i=0;i<12;++i)tap(VOLUME_DOWN.x+5,VOLUME_DOWN.y+5,m);expect(hw::alertVolume()==10,"volume never drops below the minimum");
+  tap(20,60,m);expect(volumeDialog,"taps outside the slider do not reach the page beneath");
+  press(hw::Back,m);expect(!volumeDialog,"Back closes the slider");
+  hw::setAlertVolume(75);
+  if(page==Page::Recon)tap(208,120,m);else tap(100,262,m);
+  expect(volumeDialog&&screenHas("75%"),"the slider reopens at the saved level");tap(VOLUME_DONE.x+5,VOLUME_DONE.y+5,m);
+  expect(!volumeDialog&&sent.size()==before,"DONE closes the slider without app actions");
+}
+void reconFilterChecks(const char* output,ui::Model m,const char* preview) {
+  using tunnel::recon::Category;
+  std::strcpy(m.recon_recent[0],"Flock camera");m.recon_categories[0]=uint8_t(Category::Flock);
+  std::strcpy(m.recon_recent[1],"AirTag");m.recon_categories[1]=uint8_t(Category::AirTag);
+  reconFilter=0;setPage(Page::Recon);paint(m);expect(screenHas("FILTER: ALL v"),"closed filter shows a dropdown caret");
+  const size_t before=sent.size();
+  tap(90,90,m);expect(reconFilterOpen&&screenHas("FILTER: ALL ^")&&!textOverlaps(),"filter tap opens the dropdown");
+  for(uint8_t c=0;c<=LAST_CATEGORY;++c)expect(screenHas(categoryShort(c)),"dropdown lists every category");
+  {Rect targets[MAX_TARGETS];const size_t count=focusTargets(m,targets);expect(count==LAST_CATEGORY+1u,"open dropdown focuses only its options");
+   for(size_t i=0;i<count;++i){focusVisible=true;focusIndex=int(i);paint(m);++assertions;}focusVisible=false;focusIndex=-1;}
+  capture(output,preview,m);
+  const Rect flock=filterOption(uint8_t(Category::Flock));tap(flock.x+5,flock.y+5,m);
+  expect(!reconFilterOpen&&reconFilter==uint8_t(Category::Flock)&&screenHas("Flock camera")&&!screenHas("AirTag"),"choosing an option applies the filter and closes");
+  tap(90,90,m);tap(120,55,m);
+  expect(!reconFilterOpen&&reconFilter==uint8_t(Category::Flock)&&page==Page::Recon&&sent.size()==before,"tapping outside dismisses without touching controls beneath");
+  tap(90,90,m);press(hw::Back,m);expect(!reconFilterOpen&&page==Page::Recon,"Back closes the dropdown before leaving Recon");
+  m.buttons_enabled=true;focusIndex=0;press(hw::Select,m);
+  expect(reconFilterOpen&&focusIndex==int(Category::Flock),"physical Select opens with the current filter focused");
+  press(hw::Next,m);press(hw::Select,m);
+  expect(!reconFilterOpen&&reconFilter==uint8_t(Category::Flock)+1,"physical buttons choose the next category");
+  reconFilter=0;focusVisible=false;focusIndex=-1;sent.resize(before);
+}
 int main(int argc,char** argv) {
   expect(argc==2,"output directory supplied");const char* output=argv[1];
   ui::Model model;model.sd=model.region_configured=model.region_selection_made=true;
@@ -182,7 +234,20 @@ int main(int argc,char** argv) {
     tap(100,223,model);expect(sent.back().action==ui::Action::PreviewTone && sent.back().value==int(i),"touch plays each selected cue");
     tap(170,169,model);
   }
-  expect(previewIndex==0,"gallery wraps to siren");press(hw::Back,model);sent.clear();
+  expect(previewIndex==0,"gallery wraps to siren");
+  if(hw::alertVolumeAdjustable()) {
+    expect(screenHas("VOLUME: 75%"),"codec boards show alert volume");
+    tap(100,262,model);volumeSliderChecks(output,model,"volume-slider");
+    expect(page==Page::AlertSounds,"closing the slider returns to Alert sounds");
+  } else expect(!screenHas("VOLUME:"),"boards without a codec hide alert volume");
+  press(hw::Back,model);sent.clear();
+  setPage(Page::Recon);paint(model);
+  if(hw::alertVolumeAdjustable()) {
+    expect(screenHas("VOLUME")&&!textOverlaps(),"Recon shows VOLUME beneath MUTE");capture(output,"recon-volume-button",model);
+    tap(208,120,model);volumeSliderChecks(output,model,"recon-volume-slider");
+    expect(page==Page::Recon,"closing the slider returns to Recon");
+  } else expect(!screenHas("VOLUME"),"boards without a codec hide the Recon volume button");
+  sent.clear();
   setPage(Page::Settings);tap(100,218,model);
   expect(page==Page::MeshSettings && sent.empty(),"Settings touch opens mesh configuration without a mode change");capture(output,"mesh-settings",model);
   tap(100,77,model);expect(page==Page::MeshChoice && meshField==ui::mesh_settings::Protocol,"protocol chooser reachable by touch");
@@ -242,6 +307,7 @@ int main(int argc,char** argv) {
   }
   messagingChecks(output,model);
   touchGestureChecks();
+  reconFilterChecks(output,model,"recon-filter");
   expect(!hostAllocationCount,"mesh and messaging pages require no new framebuffer allocation");
   std::cout<<"Touch UI "<<FRAME_WIDTH<<" x "<<FRAME_HEIGHT<<": "<<assertions<<" checks passed; all draw and button-focus bounds checked. Synthetic previews only.\n";
 }

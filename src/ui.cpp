@@ -36,6 +36,7 @@ int tab = 0, field = 0, keyPage = 0;
 unsigned meshField=0,meshChoice=0;
 constexpr unsigned MESH_CHOICES_PER_PAGE=4;
 uint8_t reconFilter = 0, reconPage = 0;
+bool reconFilterOpen = false;
 int focusIndex = -1;
 bool focusVisible = false;
 struct Rect { uint16_t x, y, w, h; };
@@ -52,7 +53,7 @@ bool dirty = true, wasPressed = false, splashShown = false;
 bool touchReleasePending = false;
 uint32_t touchReleasedAt = 0;
 constexpr uint32_t TOUCH_RELEASE_MS = 60;
-bool powerDialog=false, onboardingShown=false, regionOnboarding=false;
+bool powerDialog=false, volumeDialog=false, onboardingShown=false, regionOnboarding=false;
 int regionPage=0, regionSelected=-1;
 constexpr unsigned REGIONS_PER_PAGE=4;
 uint32_t bootAt = 0, paintedAt = 0;
@@ -197,7 +198,7 @@ void statusLines(const ui::Model& m) {
 }
 
 void setPage(Page next) {
-  if (page != next) { page = next; focusIndex = -1; fullClearNeeded = true; }
+  if (page != next) { page = next; focusIndex = -1; fullClearNeeded = true; reconFilterOpen = false; volumeDialog = false; }
   dirty = true;
 }
 
@@ -333,17 +334,37 @@ unsigned filteredMatches(const ui::Model& m, uint8_t indices[8]) {
   return count;
 }
 
+// The filter dropdown lists every category in two columns over the match list.
+constexpr unsigned FILTER_ROWS = (LAST_CATEGORY + 2) / 2;
+Rect filterOption(uint8_t category) {
+  const unsigned column = category / FILTER_ROWS, row = category % FILTER_ROWS;
+  return Rect{uint16_t(12 + column * 110), uint16_t(110 + row * 25), 106, 22};
+}
+
+void closeReconFilter() { reconFilterOpen = false; fullClearNeeded = true; }
+
+void reconFilterDropdown() {
+  fillRoundRect(8, 106, 224, 206, 4, BG);
+  drawRoundRect(8, 106, 224, 206, 4, CYAN);
+  for (uint8_t category = 0; category <= LAST_CATEGORY; ++category) {
+    const Rect r = filterOption(category);
+    button(r.x, r.y, r.w, r.h, categoryShort(category), CYAN, category == reconFilter);
+  }
+}
+
 void recon(const ui::Model& m) {
   heading("RECON / MATCHED INDICATORS");
   statusLines(m);
   char text[48];
-  snprintf(text, sizeof(text), "FILTER: %s >", categoryShort(reconFilter));
+  snprintf(text, sizeof(text), "FILTER: %s %s", categoryShort(reconFilter), reconFilterOpen ? "^" : "v");
   button(8, 78, 168, 26, text, CYAN);
   button(184, 78, 48, 26, m.recon_alerts ? "MUTE" : "SOUND", m.recon_alerts ? GREEN : MUTED);
+  if (reconFilterOpen) { reconFilterDropdown(); return; }
   fillRect(8, 110, 224, 22, BG);
+  if (hw::alertVolumeAdjustable()) button(184, 108, 48, 24, "VOLUME", AMBER);
   snprintf(text, sizeof(text), "MATCHES %lu / BUZZER %s", static_cast<unsigned long>(m.recon_total),
            m.recon_alerts ? "ON" : "OFF");
-  label(text, 9, 112, CYAN, 1, 35);
+  label(text, 9, 112, CYAN, 1, 28);
   label(m.running && m.recon ? "RECON RUNNING" : "RECON READY", 9, 123, m.running && m.recon ? GREEN : MUTED, 1, 25);
   uint8_t indices[8];
   const unsigned count = filteredMatches(m, indices);
@@ -406,6 +427,36 @@ void reconDetail() {
 }
 
 unsigned previewIndex=0;
+// Volume slider overlay: tap the track to set a level, or step with - / +.
+constexpr uint8_t VOLUME_MIN=10, VOLUME_MAX=100, VOLUME_STEP=10;
+constexpr int SLIDER_X=24, SLIDER_W=192, SLIDER_Y=160;
+constexpr Rect VOLUME_TRACK{16,144,208,32}, VOLUME_DOWN{16,196,60,32}, VOLUME_UP{164,196,60,32}, VOLUME_DONE{84,196,72,32};
+void openVolume() { volumeDialog=true; focusIndex=-1; dirty=true; }
+void closeVolume() { volumeDialog=false; fullClearNeeded=true; dirty=true; }
+void applyVolume(int percent) {
+  percent=std::max<int>(VOLUME_MIN,std::min<int>(VOLUME_MAX,percent));
+  hw::setAlertVolume(uint8_t(percent));
+  hw::alertTone(1568,90); // Short preview at the new level.
+  dirty=true;
+}
+void volumePopup() {
+  const uint8_t level=hw::alertVolume();
+  fillRoundRect(8,110,224,132,8,PANEL);
+  drawRoundRect(8,110,224,132,8,AMBER);
+  label("ALERT VOLUME",17,122,AMBER,1,20);
+  char text[8];
+  snprintf(text,sizeof(text),"%u%%",unsigned(level));
+  label(text,160,118,WHITE,2,5);
+  const int filled=(level-VOLUME_MIN)*SLIDER_W/(VOLUME_MAX-VOLUME_MIN);
+  fillRoundRect(SLIDER_X,SLIDER_Y-3,SLIDER_W,6,3,BG);
+  if(filled>0) fillRoundRect(SLIDER_X,SLIDER_Y-3,filled,6,3,GREEN);
+  fillRoundRect(SLIDER_X+filled-5,SLIDER_Y-10,10,20,3,WHITE);
+  label("10%",SLIDER_X,176,MUTED,1,4);
+  label("100%",SLIDER_X+SLIDER_W-24,176,MUTED,1,4);
+  button(VOLUME_DOWN.x,VOLUME_DOWN.y,VOLUME_DOWN.w,VOLUME_DOWN.h,"-",CYAN);
+  button(VOLUME_DONE.x,VOLUME_DONE.y,VOLUME_DONE.w,VOLUME_DONE.h,"DONE",GREEN);
+  button(VOLUME_UP.x,VOLUME_UP.y,VOLUME_UP.w,VOLUME_UP.h,"+",CYAN);
+}
 void alertSounds() {
   heading("ALERT SOUNDS");
   char count[24];
@@ -415,6 +466,11 @@ void alertSounds() {
   button(8,150,108,36,"< PREVIOUS",CYAN);
   button(124,150,108,36,"NEXT >",CYAN);
   button(8,204,224,40,"PLAY SOUND",GREEN);
+  if(hw::alertVolumeAdjustable()) {
+    char volume[24];
+    snprintf(volume,sizeof(volume),"VOLUME: %u%%",unsigned(hw::alertVolume()));
+    button(8,248,224,28,volume,AMBER);
+  }
   button(8,280,224,32,"< SETTINGS",CYAN);
 }
 void settings(const ui::Model& m) {
@@ -717,6 +773,17 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
     }
     dirty=true; return;
   }
+  if(volumeDialog) {
+    const auto hit=[&](const Rect& r){return inside(x,y,r.x,r.y,r.w,r.h);};
+    if(hit(VOLUME_TRACK)) {
+      const int offset=std::max(0,std::min(SLIDER_W,int(x)-SLIDER_X));
+      applyVolume((VOLUME_MIN+offset*(VOLUME_MAX-VOLUME_MIN)/SLIDER_W+2)/5*5);
+    }
+    else if(hit(VOLUME_DOWN)) applyVolume(hw::alertVolume()-VOLUME_STEP);
+    else if(hit(VOLUME_UP)) applyVolume(hw::alertVolume()+VOLUME_STEP);
+    else if(hit(VOLUME_DONE)) closeVolume();
+    dirty=true; return;
+  }
   if (page == Page::Home) {
     const bool drive = inside(x, y, 8, 84, 224, 52);
     const bool reconChoice = inside(x, y, 8, 146, 224, 52);
@@ -736,12 +803,22 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
         ui::messages::open(messageState,m);messagePage=0;setPage(Page::Messages);return;
       }
       for (int i = 0; i < 3; ++i) if (inside(x, y, 8 + i * 76, 78, 72, 26)) tab = i;
+    } else if (reconFilterOpen) {
+      // Modal: choose a category, or tap anywhere else to dismiss.
+      for (uint8_t category = 0; category <= LAST_CATEGORY; ++category) {
+        const Rect r = filterOption(category);
+        if (inside(x, y, r.x, r.y, r.w, r.h)) { reconFilter = category; reconPage = 0; break; }
+      }
+      closeReconFilter(); focusIndex = 0;
+      dirty = true; return;
     } else {
       if (inside(x, y, 8, 78, 168, 26)) {
-        reconFilter = (reconFilter + 1) % (LAST_CATEGORY + 1); reconPage = 0;
+        reconFilterOpen = true; focusIndex = reconFilter;
+        dirty = true; return;
       }
       if (inside(x, y, 184, 78, 48, 26) && onAction)
         onAction(ui::Action::ToggleAlerts, m.recon_alerts ? 0 : 1, "");
+      if (hw::alertVolumeAdjustable() && inside(x, y, 184, 108, 48, 24)) { openVolume(); return; }
       uint8_t indices[8];
       const unsigned count = filteredMatches(m, indices);
       const unsigned pages = std::max(1U, (count + 1) / 2);
@@ -780,6 +857,7 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
     if(inside(x,y,8,150,108,36))previewIndex=(previewIndex+count-1)%count;
     else if(inside(x,y,124,150,108,36))previewIndex=(previewIndex+1)%count;
     else if(inside(x,y,8,204,224,40) && onAction)onAction(ui::Action::PreviewTone,int(previewIndex),"");
+    else if(hw::alertVolumeAdjustable() && inside(x,y,8,248,224,28)) openVolume();
     else if(inside(x,y,8,280,224,32))setPage(Page::Settings);
   } else if(page==Page::MeshSettings) {
     for(unsigned i=0;i<ui::mesh_settings::FieldCount;++i)if(inside(x,y,8,65+int(i)*30,224,27)) {
@@ -850,6 +928,8 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
 
 void back() {
   if(powerDialog) { powerDialog=false; fullClearNeeded=true; dirty=true; return; }
+  if(volumeDialog) { closeVolume(); return; }
+  if(page==Page::Recon && reconFilterOpen) { closeReconFilter(); focusIndex=0; dirty=true; return; }
   if (page == Page::Keyboard) { eraseInput(); setPage(messageEditor?Page::Messages:Page::Credentials);messageEditor=false; }
   else if(page==Page::Messages)messageBack();
   else if(page==Page::MeshChoice) {setPage(Page::MeshSettings);focusIndex=int(meshField);}
@@ -872,6 +952,10 @@ size_t focusTargets(const ui::Model& m, Rect targets[MAX_TARGETS]) {
     if(!m.shutting_down) { add(16,215,98,32); add(126,215,98,32); }
     return count;
   }
+  if(volumeDialog) {
+    for(const Rect& r:{VOLUME_DOWN,VOLUME_DONE,VOLUME_UP}) add(r.x,r.y,r.w,r.h);
+    return count;
+  }
   if (page == Page::Home) {
     add(8, 84, 224, 52); add(8, 146, 224, 52); add(8, 208, 224, 34);
     add(8,246,224,28);
@@ -885,8 +969,14 @@ size_t focusTargets(const ui::Model& m, Rect targets[MAX_TARGETS]) {
     if (page == Page::Wardriver) {
       for (int i = 0; i < 3; ++i) add(8 + i * 76, 78, 72, 26);
       if(tab==2)add(8,225,224,24);
+    } else if (reconFilterOpen) {
+      for (uint8_t category = 0; category <= LAST_CATEGORY; ++category) {
+        const Rect r = filterOption(category); add(r.x, r.y, r.w, r.h);
+      }
+      return count;
     } else {
       add(8, 78, 168, 26); add(184, 78, 48, 26);
+      if (hw::alertVolumeAdjustable()) add(184, 108, 48, 24);
       uint8_t indices[8];
       const unsigned countMatches = filteredMatches(m, indices);
       const unsigned pages = std::max(1U, (countMatches + 1) / 2);
@@ -903,7 +993,9 @@ size_t focusTargets(const ui::Model& m, Rect targets[MAX_TARGETS]) {
     add(8,202,224,32); add(8,238,224,27);
     add(8,280,108,32); add(124,280,108,32);
   } else if(page==Page::AlertSounds) {
-    add(8,150,108,36);add(124,150,108,36);add(8,204,224,40);add(8,280,224,32);
+    add(8,150,108,36);add(124,150,108,36);add(8,204,224,40);
+    if(hw::alertVolumeAdjustable())add(8,248,224,28);
+    add(8,280,224,32);
   } else if(page==Page::MeshSettings) {
     for(unsigned i=0;i<ui::mesh_settings::FieldCount;++i)add(8,65+int(i)*30,224,27);
     add(8,280,224,32);
@@ -970,8 +1062,8 @@ void begin(Handler handler) {
   wasPressed = false;
   touchReleasePending = false; touchReleasedAt = 0;
   page = Page::Home; settingsParent = Page::Home;
-  powerDialog=false; onboardingShown=false; regionOnboarding=false;
-  tab = 0; reconFilter = 0; reconPage = 0;
+  powerDialog=false; volumeDialog=false; onboardingShown=false; regionOnboarding=false;
+  tab = 0; reconFilter = 0; reconPage = 0; reconFilterOpen = false;
   meshField=meshChoice=0;
   messageState=ui::messages::State{};messagePage=0;messageEditor=false;
   focusIndex = -1; focusVisible = false;
@@ -1087,6 +1179,7 @@ void tick(const Model& model) {
   else if (page == Page::Regions) regions(model);
   else drawKeyboard();
   if(powerDialog || model.shutting_down) powerPopup(model);
+  else if(volumeDialog) volumePopup();
   drawFocus(model);
   batteryIndicator(battery);
   gfx().endWrite();
