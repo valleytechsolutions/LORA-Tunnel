@@ -11,10 +11,16 @@ The firmware runs on **Heltec WiFi LoRa 32 Expansion Kit V2 / V4-R8**, **M5Stack
 **M5Stack CardputerZero:** LORA Tunnel is in the **CardputerZero App Store**. Open Store, press 5 and enter share code **LORA**. It's an all-in-one LoRa, Wi-Fi and BLE wardriver for the CardputerZero with the Cap LoRa-1262, with full Meshtastic and MeshCore decoding, WiGLE-ready Wi-Fi/BLE logging, Recon and messaging. The source and docs are in [`cardputer-zero/`](cardputer-zero/README.md). You can also install it with one command on the device:
 
 ```sh
-curl -fL -o /tmp/lora-tunnel.deb https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/cardputer-zero-v1.2.1/lora-tunnel-cardputer-zero.deb && sudo apt install -y /tmp/lora-tunnel.deb && sudo reboot
+curl -fL -o /tmp/lora-tunnel.deb https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/cardputer-zero-v1.3.0/lora-tunnel-cardputer-zero.deb && sudo apt install -y /tmp/lora-tunnel.deb && sudo reboot
 ```
 
-[Install with the web flasher](https://valleytech-lora-tunnel.pages.dev/) · [0.6.1 downloads for all three boards](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.1) · [Project website](https://valleytechsolutions.tech/pages/lora-tunnel) · [Gitea distribution](https://git.churchofmalware.org/Valleytech/LORA-Tunnel)
+[Install with the web flasher](https://valleytech-lora-tunnel.pages.dev/) · [0.6.2 downloads for all three boards](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.2) · [Project website](https://valleytechsolutions.tech/pages/lora-tunnel) · [Gitea distribution](https://git.churchofmalware.org/Valleytech/LORA-Tunnel)
+
+## Current releases
+
+**[ESP32 firmware 0.6.2](docs/RELEASE_0_6_2.md)** improves long uploads, frees memory for HTTPS on Cardputer ADV and adds Sacramento Foothills, Czech Narrow and Portugal MeshCore presets. Heltec and Wio gain a Recon filter dropdown. Wio also saves the alert volume.
+
+**[CardputerZero 1.3.0](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/cardputer-zero-v1.3.0)** adds navigation without Fn, 18 Recon categories, Wi-Fi conflict and BLE burst warnings, and receive-only support for Brazil’s 923.125 MHz MeshCore channel.
 
 ## Battery, alert sounds and messaging in 0.6.1
 
@@ -74,7 +80,7 @@ These interface previews are rendered from the drawing code with synthetic data.
 1. Identify the exact board and retain its current recovery image. Read the [Heltec recovery procedure](docs/RECOVERY.md), [Cardputer installation guide](docs/CARDPUTER_ADV.md) or [Wio Tracker L2 Pro guide](docs/WIO_TRACKER_L2_PRO.md).
 2. Prepare a FAT32 microSD card with the supplied `lora-tunnel` folder. Copy `config.example.json` to `config.json` **on the card**. Keep an existing private configuration when updating; the release starter contains empty credentials. [SD setup](sdcard/README.md).
 3. Select the matching board in the [web flasher](https://valleytech-lora-tunnel.pages.dev/). Factory images are merged binaries for USB installation at `0x0`; installing one replaces Launcher and the existing boot layout.
-4. To retain Bmorcelli Launcher, choose your board in the flasher and download its **Launcher app**. The [0.6.1 GitHub release](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.1) also lists each board’s `LAUNCHER-APP.bin`. Install through Launcher's SD menu and let Launcher choose the destination. Never flash an application-only BIN at `0x0`.
+4. To retain Bmorcelli Launcher, choose your board in the flasher and download its **Launcher app**. The [0.6.2 GitHub release](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.2) also lists each board’s `LAUNCHER-APP.bin`. Install through Launcher's SD menu and let Launcher choose the destination. Never flash an application-only BIN at `0x0`.
 5. On first boot, select the LoRa region for your location or choose **Skip LoRa**. LoRa remains off until a supported region is selected. Stop capture and open **Settings → Mesh radio / decode settings** to choose protocol mode, Meshtastic preset/slot, MeshCore profile, dwell and public decoding.
 6. Open Wardriver and start a session. Check storage and GPS status. Use **Stop + Save** and wait for saving to finish before removing power or the card. Native sessions are stored under `/sessions/`.
 

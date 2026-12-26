@@ -1,6 +1,6 @@
 # LORA Tunnel user guide
 
-This guide covers LORA Tunnel **0.6.1** on the Heltec Expansion Kit V2 / V4-R8. For controls, installation and power on the other boards, see the [Cardputer ADV + U214 guide](CARDPUTER_ADV.md) or the [Wio Tracker L2 Pro guide](WIO_TRACKER_L2_PRO.md). All three support Wardriver, Recon, Messages and idle-only uploads.
+This guide covers LORA Tunnel **0.6.2** on the Heltec Expansion Kit V2 / V4-R8. For controls, installation and power on the other boards, see the [Cardputer ADV + U214 guide](CARDPUTER_ADV.md) or the [Wio Tracker L2 Pro guide](WIO_TRACKER_L2_PRO.md). All three support Wardriver, Recon, Messages and idle-only uploads.
 
 The LoRa mode selector offers Meshtastic, MeshCore and Both / slow scan. It saves to SD while capture is stopped. Combined mode alternates one selected profile per protocol; public MeshCore announcements and supported Meshtastic payloads decode locally. [Mesh profiles and decoding scope](COMBINED_MESH.md) · [Current release record](RELEASE_0_5_0.md).
 

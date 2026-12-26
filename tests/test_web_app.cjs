@@ -4,15 +4,15 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const code = fs.readFileSync(require('node:path').join(__dirname, '../web/app.js'), 'utf8');
-const heltec = {channel:'stable',version:'0.6.1',target:'heltec-v4-r8-tft-high-band',name:'Heltec',
+const heltec = {channel:'stable',version:'0.6.2',target:'heltec-v4-r8-tft-high-band',name:'Heltec',
   flash_bytes:16777216,psram_bytes:8388608,factory_sha256:'a'.repeat(64),factory_file:'heltec.bin',
   source_file:'heltec-source.zip',sd_file:'heltec-sd.zip',public_enabled:true,
   manifest:'firmware/heltec-v4-r8-tft-high-band/manifest.json',guide:'targets/heltec-v4-r8-tft-high-band/guides/USER_GUIDE.html',
-  relink_url:'https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/v0.6.1/relink.zip'};
-const card = {...heltec,version:'0.6.1',target:'cardputer-adv-lora1262',name:'Cardputer',
+  relink_url:'https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/v0.6.2/relink.zip'};
+const card = {...heltec,version:'0.6.2',target:'cardputer-adv-lora1262',name:'Cardputer',
   flash_bytes:8388608,psram_bytes:0,factory_file:'card.bin',app_file:'card-app.bin',app_sha256:'b'.repeat(64),
   public_enabled:false,manifest:'firmware/cardputer-adv-lora1262/manifest.json',guide:'targets/cardputer-adv-lora1262/guides/CARDPUTER_ADV.html'};
-const wio = {...heltec, version:"0.6.1", target:"wio-tracker-l2-pro", name:"Wio Tracker L2 Pro",
+const wio = {...heltec, version:"0.6.2", target:"wio-tracker-l2-pro", name:"Wio Tracker L2 Pro",
   factory_file:"wio.bin", app_file:"wio-app.bin", app_sha256:"c".repeat(64),
   manifest:"firmware/wio-tracker-l2-pro/manifest.json", guide:"targets/wio-tracker-l2-pro/guides/WIO_TRACKER_L2_PRO.html"};
 const manifest = r => ({version:r.version,builds:[{chipFamily:'ESP32-S3',parts:[{offset:0,path:'../../downloads/'+r.factory_file}]}]});
@@ -35,10 +35,10 @@ async function run({targets=[heltec,card,wio],local=false,host='example.test',se
 }
 test('Heltec requires confirmation and selects the current release',async()=>{
   const c=await run();assert.equal(c['confirm-target'].checked,false);assert.equal(c.installer.hidden,true);
-  c.confirm();assert.equal(c.installer.hidden,false);assert.equal(c['target-version'].textContent,'0.6.1');
+  c.confirm();assert.equal(c.installer.hidden,false);assert.equal(c['target-version'].textContent,'0.6.2');
 });
 test('stale release metadata cannot enable the current installer',async()=>{
-  for(const change of [{channel:'beta'},{version:'0.6.0'},{version:'0.3.0-beta.1'}]) {
+  for(const change of [{channel:'beta'},{version:'0.6.1'},{version:'0.6.0'},{version:'0.3.0-beta.1'}]) {
     const c=await run({targets:[{...heltec,...change},card,wio]});c.confirm();
     assert.equal(c.installer.hidden,true);
   }

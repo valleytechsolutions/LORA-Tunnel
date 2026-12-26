@@ -1,2 +1,2 @@
 #pragma once
-#define TUNNEL_VERSION "0.6.1"
+#define TUNNEL_VERSION "0.6.2"

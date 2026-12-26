@@ -4,9 +4,9 @@
   const selector = el("target-select"), confirm = el("confirm-target");
   const installer = el("installer"), status = el("install-status");
   const targets = {
-    "heltec-v4-r8-tft-high-band": {guide: "USER_GUIDE", flash: 16777216, psram: 8388608, version: "0.6.1", channel: "stable"},
-    "cardputer-adv-lora1262": {guide: "CARDPUTER_ADV", flash: 8388608, psram: 0, version: "0.6.1", channel: "stable"},
-    "wio-tracker-l2-pro": {guide: "WIO_TRACKER_L2_PRO", flash: 16777216, psram: 8388608, version: "0.6.1", channel: "stable"}
+    "heltec-v4-r8-tft-high-band": {guide: "USER_GUIDE", flash: 16777216, psram: 8388608, version: "0.6.2", channel: "stable"},
+    "cardputer-adv-lora1262": {guide: "CARDPUTER_ADV", flash: 8388608, psram: 0, version: "0.6.2", channel: "stable"},
+    "wio-tracker-l2-pro": {guide: "WIO_TRACKER_L2_PRO", flash: 16777216, psram: 8388608, version: "0.6.2", channel: "stable"}
   };
   let catalog, ready = false, selection = 0, reason = "Checking release metadata…";
   const localAcceptance = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) &&
