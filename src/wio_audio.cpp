@@ -5,6 +5,7 @@
 #include <ESP_I2S.h>
 #include <algorithm>
 #include <math.h>
+#include <atomic>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
@@ -25,7 +26,7 @@ TaskHandle_t worker = nullptr;
 SemaphoreHandle_t stopped = nullptr;
 StaticSemaphore_t stopStorage;
 bool (*speakerPower)(bool) = nullptr;
-volatile uint8_t volumePercent = 75;
+std::atomic<uint8_t> volumePercent{75};
 
 bool codec(uint8_t reg, uint8_t value) {
   Wire.beginTransmission(0x18);
@@ -72,7 +73,7 @@ void play(void *) {
         phase=0.0f;
         played=0;
         decay=1.0f;
-        const float v=volumePercent/100.0f;
+        const float v=volumePercent.load()/100.0f;
         level=FullScale*v*v;
         tail=TailFrames;
         if (!powered) {
