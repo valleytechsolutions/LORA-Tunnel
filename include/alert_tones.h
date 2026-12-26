@@ -2,14 +2,9 @@
 #include <cstddef>
 #include <cstdint>
 #include "recon.h"
+#include "alert_catalog.h"
 
 namespace tunnel { namespace alerts {
-// Fixed, original short riffs. These name cues, not verified device identities.
-enum class PatternId : uint8_t {
-  None, Alpr, Flock, Axon, BodyCamera, IBeacon, Ring, Camera, Drone,
-  AirTag, Tracker, SmartTag, Tile, FindHub, Glasses, Raven, Skimmer,
-  Hacker, Flipper, Pwnagotchi, Biscuit, Custom, Count
-};
 struct Pattern { const char* text; uint16_t length; uint8_t priority; };
 struct Note { uint16_t frequency_hz=0, duration_ms=0; };
 constexpr uint16_t MAX_PATTERN_BYTES=192;

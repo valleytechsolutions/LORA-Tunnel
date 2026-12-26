@@ -6,7 +6,7 @@ NetworkManager's `nmcli` as the fallback. BLE comes from BlueZ over D-Bus
 never connects, pairs or probes. Everything runs as the normal user.
 """
 
-from collections import deque
+from collections import OrderedDict, deque
 import json
 import math
 import os
@@ -14,13 +14,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
-import wave
 import zlib
 
 from . import recon
+from .sounds import AlertSound, detection_cue
 from .store import MIN_FREE_BYTES, atomic_json, create_session, read_metadata
 
 WIFI_INTERVAL = 8.0
@@ -373,92 +372,52 @@ class WigleWriter:
             pass
 
 
-# ------------------------------------------------------------------ alerts
-def _tone(path):
-    rate = 22050
-    with wave.open(str(path), "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(rate)
-        frames = bytearray()
-        for freq, length in ((1760, 0.09), (0, 0.04), (2349, 0.12)):
-            for i in range(int(rate * length)):
-                value = int(9000 * math.sin(2 * math.pi * freq * i / rate)) if freq else 0
-                frames += value.to_bytes(2, "little", signed=True)
-        out.writeframes(bytes(frames))
-
-
-class AlertSound:
-    def __init__(self):
-        self.path = None
-        self.player = shutil.which("aplay")
-
-    def play(self):
-        if not self.player:
-            return False
-        try:
-            if self.path is None:
-                directory = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
-                self.path = directory / ("lora-tunnel-alert-%d.wav" % os.getuid())
-                _tone(self.path)
-            subprocess.Popen([self.player, "-q", str(self.path)], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
-            return True
-        except OSError:
-            return False
-
-
 # ------------------------------------------------------------------ incidents
-def is_open(security):
-    return str(security or "open").strip().lower() in ("open", "", "--", "none")
-
-
 class SsidConflicts:
-    """The same network name heard both open and protected at the same time: a possible evil twin.
-
-    Several access points sharing one name is normal, and WPA2/WPA3 mixes are normal too, so only an
-    open copy of a protected network counts, and only once both have been heard on more than one scan.
-    """
+    """Require repeated observations of both an open and a secured AP with the same name."""
 
     def __init__(self, limit=512):
         self.limit = limit
-        self.aps = {}
-        self.flagged = {}
-        self.quiet = {}
+        self.aps = OrderedDict()
 
     def observe(self, item, now):
-        """Returns (open bssid, protected bssid) when this sighting starts a new conflict, else None."""
         bssid, ssid = item.get("bssid", ""), item.get("ssid", "")
-        if not ssid or not bssid or int(bssid[:2], 16) & 1:
+        mac = recon.parse_mac(bssid)
+        security = str(item.get("security") or "").strip().lower()
+        if not mac or mac[0] & 1 or not ssid or security in ("", "unknown", "?"):
+            self.aps.pop(bssid, None)
             return None
-        state = (ssid, is_open(item.get("security")))
+        state = (ssid, security in ("open", "--", "none"))
         ap = self.aps.get(bssid)
         if ap is None or ap["state"] != state or now - ap["last"] > 30:
-            if ap is None and len(self.aps) >= self.limit:
-                del self.aps[min(self.aps, key=lambda k: self.aps[k]["last"])]
-            ap = self.aps[bssid] = {"state": state, "hits": 0, "first": now, "last": now}
-        ap["hits"] += 1
+            ap = self.aps[bssid] = {"state": state, "hits": 0}
+        self.aps.move_to_end(bssid)
+        if len(self.aps) > self.limit:
+            self.aps.popitem(last=False)
+        if not ap["hits"] or ap["last"] != now:
+            ap["hits"] += 1
         ap["last"] = now
         if ap["hits"] < TWIN_HITS:
             return None
-        for other, peer in self.aps.items():
-            if other == bssid or peer["hits"] < TWIN_HITS or now - peer["last"] > TWIN_RECENT:
+        for other, peer in reversed(self.aps.items()):
+            if now - peer["last"] > TWIN_RECENT:
+                break
+            if peer["hits"] < TWIN_HITS or peer["state"] != (ssid, not state[1]):
                 continue
-            if peer["state"][0] != ssid or peer["state"][1] == state[1]:
-                continue
-            pair = (bssid, other) if state[1] else (other, bssid)
-            fresh = pair[0] not in self.flagged or now - self.flagged[pair[0]][1] > TWIN_HOLD
-            self.flagged[pair[0]] = (pair[1], now)
-            if fresh and now - self.quiet.get(pair, -TWIN_QUIET) >= TWIN_QUIET:
-                self.quiet[pair] = now
-                return pair
+            open_ap, protected = (bssid, other) if state[1] else (other, bssid)
+            fresh = self.peer(open_ap, now) is None
+            self.aps[open_ap]["conflict"] = (protected, now)
+            return (open_ap, protected) if fresh else None
         return None
 
     def peer(self, bssid, now):
-        """The protected network an open AP is copying, while the conflict is current."""
-        flagged = self.flagged.get(bssid)
-        if flagged and now - flagged[1] <= TWIN_HOLD:
-            return flagged[0]
+        ap = self.aps.get(bssid)
+        if ap and "conflict" in ap:
+            other, seen = ap["conflict"]
+            peer = self.aps.get(other)
+            if (now - seen <= TWIN_HOLD and peer and peer["hits"] >= TWIN_HITS
+                    and peer["state"] == (ap["state"][0], False)):
+                return other
         return None
 
 
@@ -472,27 +431,32 @@ class AdvertBursts:
     def __init__(self, memory=120.0, limit=8192):
         self.memory = memory
         self.limit = limit
-        self.known = {}
+        self.known = OrderedDict()
         self.recent = {}
         self.alerted = {}
 
     def observe(self, group, address, fingerprint, now):
         """Returns (addresses, variants) when the group crosses a threshold and may alert, else None."""
-        entries = self.recent.setdefault(group, {})
-        for key in [k for k, at in entries.items() if now - at > BURST_WINDOW]:
-            del entries[key]
         known = (group, address, fingerprint)
         last = self.known.get(known)
         self.known[known] = now
+        self.known.move_to_end(known)
+        if len(self.known) > self.limit:
+            (old_group, addr, fp), _ = self.known.popitem(last=False)
+            self.recent.get(old_group, {}).pop((addr, fp), None)
         if last is not None and now - last <= self.memory:
             return None
-        if len(self.known) > self.limit:
-            self.known = {k: at for k, at in self.known.items() if now - at <= self.memory}
+        if now - self.alerted.get(group, -BURST_QUIET) < BURST_QUIET:
+            return None
+        entries = self.recent.setdefault(group, OrderedDict())
+        while entries and now - next(iter(entries.values())) > BURST_WINDOW:
+            entries.popitem(last=False)
         entries[(address, fingerprint)] = now
         addresses = len({a for a, _ in entries})
         variants = len({f for _, f in entries})
         churn = group != "tracker" and variants >= BURST_VARIANTS
-        if (addresses >= BURST_ADDRESSES or churn) and now - self.alerted.get(group, -BURST_QUIET) >= BURST_QUIET:
+        if addresses >= BURST_ADDRESSES or churn:
+            entries.clear()
             self.alerted[group] = now
             return addresses, variants
         return None
@@ -648,19 +612,21 @@ class Recon:
 
     # -- classification and tracking ---------------------------------------
     def classify(self, transport, item):
+        if len(self._cache) >= 8000:
+            self._cache.clear()
         if transport == "wifi":
             key = ("wifi", item["bssid"], item.get("ssid", ""))
-            if key not in self._cache:
-                self._cache[key] = recon.classify_wifi(item["bssid"], item.get("ssid", ""))
-            return self._cache[key]
+            result = self._cache.get(key)
+            if result is None:
+                result = self._cache[key] = recon.classify_wifi(item["bssid"], item.get("ssid", ""))
+            return result
         ad = item.get("raw_ad") or recon.advertisement_from_properties(
             item.get("name"), item.get("uuids", ()), item.get("manufacturer"), item.get("service_data"))
         key = ("ble", item["address"], item.get("address_type", 1), ad)
-        if key not in self._cache:
-            if len(self._cache) > 8000:
-                self._cache.clear()
-            self._cache[key] = recon.classify_ble(item["address"], item.get("address_type", 1), ad)
-        return self._cache[key]
+        result = self._cache.get(key)
+        if result is None:
+            result = self._cache[key] = recon.classify_ble(item["address"], item.get("address_type", 1), ad)
+        return result
 
     def _twin(self, item, result, now):
         self._ssids.observe(item, now)
@@ -669,7 +635,7 @@ class Recon:
             return result
         return {"category": "eviltwin", "label": recon.CATEGORY_LABELS["eviltwin"], "confidence": recon.MEDIUM,
                 "confidence_name": recon.CONFIDENCE_NAMES[recon.MEDIUM], "vendor": "", "payload_valid": True,
-                "evidence": "Open copy of protected network %s with the same name; possible evil twin or guest "
+                "evidence": "Same name as protected network %s. Possible evil twin or guest "
                             "network" % peer, "peer": peer}
 
     def _check_bursts(self, item, result, now):
@@ -686,8 +652,13 @@ class Recon:
             if hit:
                 self._burst_incident(group, hit, item.get("rssi"), now)
 
+    def _make_room(self):
+        if len(self.devices) >= MAX_DEVICES:
+            oldest = min(self.devices, key=lambda k: self.devices[k]["last_seen"])
+            del self.devices[oldest]
+
     def _burst_incident(self, group, counts, rssi, now):
-        if not self.enabled("burst"):
+        if not self.enabled("burst") or self.display_min() > recon.MEDIUM:
             return
         key = ("ble", "BURST " + group.upper())
         evidence = "%d new addresses, %d payloads in %d s; possible advert spam, sender unproven" % (
@@ -696,6 +667,7 @@ class Recon:
         with self.lock:
             device = self.devices.get(key)
             if device is None:
+                self._make_room()
                 device = self.devices[key] = {"transport": "ble", "address": key[1], "first_seen": now, "count": 0,
                                               "best_rssi": rssi, "rssi_history": deque(maxlen=60), "places": [],
                                               "alerted_at": 0.0, "logged_at": 0.0, "wigle_at": 0.0,
@@ -718,7 +690,7 @@ class Recon:
                          "addresses": counts[0], "variants": counts[1], "rssi_dbm": rssi,
                          "receiver_gps": self.gps.snapshot(), "alert": bool(alert)})
         if alert and self.cfg.get("recon_sound", True):
-            self.sound.play()
+            self.sound.play(detection_cue(alert))
 
     def observe(self, transport, item, now=None):
         now = time.time() if now is None else now
@@ -741,9 +713,7 @@ class Recon:
                 self._seen.add(key)
                 self.totals[transport] += 1
             if device is None:
-                if len(self.devices) >= MAX_DEVICES:
-                    oldest = min(self.devices, key=lambda k: self.devices[k]["last_seen"])
-                    del self.devices[oldest]
+                self._make_room()
                 device = self.devices[key] = {"transport": transport, "address": address, "first_seen": now,
                                               "count": 0, "best_rssi": rssi, "rssi_history": deque(maxlen=60),
                                               "places": [], "alerted_at": 0.0, "logged_at": 0.0, "wigle_at": 0.0,
@@ -764,6 +734,8 @@ class Recon:
             for field in ("label", "evidence", "vendor", "remote_id", "beacon", "owner", "peer"):
                 if result.get(field):
                     device[field] = result[field]
+                elif field in ("owner", "peer", "label", "evidence", "vendor"):
+                    device.pop(field, None)
             if isinstance(rssi, (int, float)) and (device["best_rssi"] is None or rssi > device["best_rssi"]):
                 device["best_rssi"] = rssi
                 if gps.get("valid"):
@@ -781,8 +753,9 @@ class Recon:
             if shown and changed:
                 self.counters["classified"] += 1
             alert = None
+            repeat = TWIN_QUIET if category == "eviltwin" else ALERT_REPEAT
             if shown and (result["confidence"] >= self.alert_min() or device["follow"]) and \
-                    now - device["alerted_at"] >= ALERT_REPEAT:
+                    (not device["alerted_at"] or now - device["alerted_at"] >= repeat):
                 device["alerted_at"] = now
                 alert = {"time": now, "transport": transport, "address": address, "category": category,
                          "label": recon.CATEGORY_LABELS[category], "confidence": result["confidence"],
@@ -816,7 +789,7 @@ class Recon:
             if log_record is not None:
                 self._write(log_record)
         if alert and self.cfg.get("recon_sound", True):
-            self.sound.play()
+            self.sound.play(detection_cue(result))
         return device
 
     @staticmethod

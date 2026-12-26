@@ -1,20 +1,28 @@
 # LORA Tunnel
 
-**LORA Tunnel 0.6.0 · MIT open source**
+**LORA Tunnel · MIT open source**
 
 LORA Tunnel turns a supported handheld into a standalone Wi-Fi, Bluetooth Low Energy and LoRa wardriving recorder. It captures radio observations, adds receiver time and location when GNSS provides them, and saves sessions to microSD for later review and export. A separate Recon mode groups supported Wi-Fi/BLE indicators and provides optional audible alerts. The Messages mode provides Meshtastic and MeshCore channel and private messaging when capture is stopped.
 
-The firmware runs on **Heltec WiFi LoRa 32 Expansion Kit V2 / V4-R8** and **M5Stack Cardputer ADV with Cap LoRa-1262 (U214)**. Each board has its own binary. Capture runs on the handheld without a laptop, phone or Kismet server.
+The firmware runs on **Heltec WiFi LoRa 32 Expansion Kit V2 / V4-R8**, **M5Stack Cardputer ADV with Cap LoRa-1262 (U214)** and **Seeed Studio Wio Tracker L2 Pro**. Each board has its own binary. Capture runs on the handheld without a laptop, phone or Kismet server.
 
 <p align="center"><img src="assets/lora-tunnel-radio-logo.png" width="120" alt="LORA Tunnel"></p>
 
 **M5Stack CardputerZero:** LORA Tunnel is in the **CardputerZero App Store**. Open Store, press 5 and enter share code **LORA**. It's an all-in-one LoRa, Wi-Fi and BLE wardriver for the CardputerZero with the Cap LoRa-1262, with full Meshtastic and MeshCore decoding, WiGLE-ready Wi-Fi/BLE logging, Recon and messaging. The source and docs are in [`cardputer-zero/`](cardputer-zero/README.md). You can also install it with one command on the device:
 
 ```sh
-curl -fL -o /tmp/lora-tunnel.deb https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/cardputer-zero-v1.2.0/lora-tunnel-cardputer-zero.deb && sudo apt install -y /tmp/lora-tunnel.deb && sudo reboot
+curl -fL -o /tmp/lora-tunnel.deb https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/cardputer-zero-v1.2.1/lora-tunnel-cardputer-zero.deb && sudo apt install -y /tmp/lora-tunnel.deb && sudo reboot
 ```
 
-[Install with the web flasher](https://valleytech-lora-tunnel.pages.dev/) · [Download 0.6.0](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.0) · [Project website](https://valleytechsolutions.tech/pages/lora-tunnel) · [Gitea distribution](https://git.churchofmalware.org/Valleytech/LORA-Tunnel)
+[Install with the web flasher](https://valleytech-lora-tunnel.pages.dev/) · [0.6.1 downloads for all three boards](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.1) · [Project website](https://valleytechsolutions.tech/pages/lora-tunnel) · [Gitea distribution](https://git.churchofmalware.org/Valleytech/LORA-Tunnel)
+
+## Battery, alert sounds and messaging in 0.6.1
+
+The top bar shows battery charge across the supported handhelds. ESP32 builds estimate charge from cell voltage. CardputerZero reads its system battery gauge. Recon uses the Dragon Detector tones and a distinct Axon/TASER siren. Browse and play them in Settings. [Alert sounds](docs/ALERTS.md) · [0.6.1 release and hardware checks](docs/RELEASE_0_6_1.md)
+
+Open **Messages** from Home or **Wardriver → LoRa**. Choose **Meshtastic / LongFast public**, **Meshtastic / LongTurbo public**, or your saved Meshtastic or MeshCore channel. The public shortcuts tune the radio for the selected region and use the standard public key for that session. Your saved channel, key and manual slot stay available under **saved channel**.
+
+**Write** opens the channel composer. **DMs** groups private messages by peer and **Reply** returns to the same conversation. Returning Home keeps chat listening. Wardriver’s LoRa tab shows the latest channel text and offers **Stop chat** before starting a capture. [Messaging guide](docs/MESSAGING.md)
 
 ## What changed in 0.6.0
 
@@ -30,6 +38,7 @@ Combined wardriving uses one selected profile per protocol and a default 30-seco
 
 | Target | Required hardware | Interface and memory |
 | --- | --- | --- |
+| Wio | [Seeed Studio Wio Tracker L2 Pro](docs/WIO_TRACKER_L2_PRO.md) | 320 × 240 touchscreen, 16 MB flash, 8 MB PSRAM, SX1262, L76K GNSS and microSD |
 | Heltec | [WiFi LoRa 32 Expansion Kit V2 / V4-R8](https://heltec.org/project/v4-r8-ex/), 863–928 MHz variant | 240 × 320 touchscreen, 16 MB flash, 8 MB PSRAM, onboard GNSS and microSD |
 | Cardputer | [Cardputer ADV](https://docs.m5stack.com/en/core/Cardputer-Adv) with [Cap LoRa-1262, U214](https://docs.m5stack.com/en/cap/Cap_LoRa-1262), 868–923 MHz | 240 × 135 display, physical keyboard, 8 MB flash, no PSRAM; cap supplies LoRa and GNSS |
 
@@ -62,10 +71,10 @@ These interface previews are rendered from the drawing code with synthetic data.
 
 ## Install and start a session
 
-1. Identify the exact board and retain its current recovery image. Read the [Heltec recovery procedure](docs/RECOVERY.md) or [Cardputer installation guide](docs/CARDPUTER_ADV.md).
+1. Identify the exact board and retain its current recovery image. Read the [Heltec recovery procedure](docs/RECOVERY.md), [Cardputer installation guide](docs/CARDPUTER_ADV.md) or [Wio Tracker L2 Pro guide](docs/WIO_TRACKER_L2_PRO.md).
 2. Prepare a FAT32 microSD card with the supplied `lora-tunnel` folder. Copy `config.example.json` to `config.json` **on the card**. Keep an existing private configuration when updating; the release starter contains empty credentials. [SD setup](sdcard/README.md).
 3. Select the matching board in the [web flasher](https://valleytech-lora-tunnel.pages.dev/). Factory images are merged binaries for USB installation at `0x0`; installing one replaces Launcher and the existing boot layout.
-4. To retain Bmorcelli Launcher, use the separate [Heltec Launcher application](https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/v0.6.0/LORA-Tunnel-0.6.0-Heltec-V4-R8-TFT-HIGH-BAND-LAUNCHER-APP.bin) or [Cardputer Launcher application](https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/v0.6.0/LORA-Tunnel-0.6.0-Cardputer-ADV-LoRa1262-LAUNCHER-APP.bin). Install through Launcher's SD menu and let Launcher choose the destination. Never flash an application-only BIN at `0x0`.
+4. To retain Bmorcelli Launcher, choose your board in the flasher and download its **Launcher app**. The [0.6.1 GitHub release](https://github.com/valleytechsolutions/LORA-Tunnel/releases/tag/v0.6.1) also lists each board’s `LAUNCHER-APP.bin`. Install through Launcher's SD menu and let Launcher choose the destination. Never flash an application-only BIN at `0x0`.
 5. On first boot, select the LoRa region for your location or choose **Skip LoRa**. LoRa remains off until a supported region is selected. Stop capture and open **Settings → Mesh radio / decode settings** to choose protocol mode, Meshtastic preset/slot, MeshCore profile, dwell and public decoding.
 6. Open Wardriver and start a session. Check storage and GPS status. Use **Stop + Save** and wait for saving to finish before removing power or the card. Native sessions are stored under `/sessions/`.
 
@@ -87,11 +96,12 @@ Use Python 3.10 or newer and PlatformIO Core 6.2.0. The platform and libraries a
 python -m pip install platformio==6.2.0
 python -m platformio run -e heltec-v4-r8-tft
 python -m platformio run -e cardputer-adv-lora1262
+python -m platformio run -e wio-tracker-l2-pro
 ```
 
 Select the actual USB port before upload. Keep firmware, partition table and bootloader from the same build. The Heltec test unit requires the documented [esptool 5.4.0 legacy-stub fallback](docs/RECOVERY.md#legacy-stub-installation-fallback) when the default loader fails. A successful build is distinct from a verified flash and a successful radio capture.
 
-Release downloads include factory and Launcher application images for both boards, source, separate dependency/relinking archives, an SD starter and SHA-256 checksums. [Rebuild and licensing materials](docs/RELINKING.md).
+Release downloads include factory and Launcher application images for each released board, source, separate dependency/relinking archives, an SD starter and SHA-256 checksums. [Rebuild and licensing materials](docs/RELINKING.md).
 
 ## Validation and current limits
 
@@ -105,4 +115,4 @@ Original LORA Tunnel code is released under the [MIT License](LICENSE). Third-pa
 
 LoRaPipe and Kismet inspired the capture/profile approach and informed protocol research. LORA Tunnel implements the capture, display, storage and supported decoding paths locally. Meshtastic and MeshCore protocol definitions informed the original parsers. RadioLib supplies the SX1262 driver; Arduino-ESP32, NimBLE-Arduino, TinyGPSPlus, ArduinoJson, LovyanGFX and the M5Stack libraries support the hardware. Crypto and the retained libsodium-derived validation constants have their corresponding notices.
 
-Recon includes the attributed Dragon Detector parser subset and inherited ESP32Marauder/Flock Noir credits; OpenDroneID retains its Apache-2.0 license. The browser installer uses ESPHome's ESP Web Tools with its notices. Heltec and M5Stack are the hardware manufacturers. LORA Tunnel is an independent Valleytech Solutions project.
+Recon includes the attributed Dragon Detector parser subset and inherited ESP32Marauder/Flock Noir credits; OpenDroneID retains its Apache-2.0 license. The browser installer uses ESPHome's ESP Web Tools with its notices. The hardware manufacturers are Heltec, M5Stack and Seeed Studio. LORA Tunnel is an independent Valleytech Solutions project.

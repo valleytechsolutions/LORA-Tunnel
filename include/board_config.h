@@ -71,17 +71,11 @@ inline constexpr int BATTERY_ADC = 10;
 inline constexpr float BATTERY_DIVIDER = 2.0f;
 inline constexpr float BATTERY_CALIBRATION = 1.0f;
 #else
-inline constexpr char TARGET_ID[] = "heltec-v4-r8-tft";
-inline constexpr char NAME[] = "Heltec V4-R8 Expansion V2";
 inline constexpr uint32_t FLASH_BYTES = 16U * 1024U * 1024U;
 inline constexpr uint32_t PSRAM_BYTES = 8U * 1024U * 1024U;
-inline constexpr uint16_t DISPLAY_WIDTH = 240;
-inline constexpr uint16_t DISPLAY_HEIGHT = 320;
-inline constexpr uint8_t DISPLAY_ROTATION = 0;
 inline constexpr uint8_t DISPLAY_COLOR_DEPTH = 16;
 inline constexpr bool HAS_TOUCH = true;
 inline constexpr bool HAS_KEYBOARD = false;
-inline constexpr bool DISPLAY_SHARED_WITH_SD = true;
 inline constexpr bool LORA_SHARED_WITH_SD = false;
 inline constexpr bool GNSS_PCAS = true;
 inline constexpr float LORA_MIN_MHZ = 863.0f;
@@ -93,6 +87,29 @@ inline constexpr uint16_t MANAGEMENT_RESERVE = 8;
 inline constexpr uint16_t SUMMARY_RECORDS = 64;
 inline constexpr uint16_t SUMMARY_EVIDENCE_BYTES = 128;
 
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+inline constexpr char TARGET_ID[] = "wio-tracker-l2-pro";
+inline constexpr char NAME[] = "Seeed Studio Wio Tracker L2 Pro";
+inline constexpr uint16_t DISPLAY_WIDTH = 320, DISPLAY_HEIGHT = 240;
+inline constexpr uint8_t DISPLAY_ROTATION = 1;
+inline constexpr bool DISPLAY_SHARED_WITH_SD = false;
+inline constexpr int LCD_SCK = 42, LCD_CS = 46;
+inline constexpr int LCD_D0 = 41, LCD_D1 = 40, LCD_D2 = 39, LCD_D3 = 38;
+inline constexpr int SD_CLK = 2, SD_CMD = 3, SD_D0 = 1;
+inline constexpr int INTERNAL_SDA = 47, INTERNAL_SCL = 48;
+inline constexpr int GNSS_RX = 18, GNSS_TX = 17;
+inline constexpr uint32_t GNSS_BAUD = 9600;
+inline constexpr int LORA_SCK = 4, LORA_MISO = 5, LORA_MOSI = 6;
+inline constexpr int LORA_CS = 21, LORA_RESET = 7, LORA_IRQ = 9, LORA_BUSY = 8;
+inline constexpr float LORA_TCXO_VOLTS = 3.0f;
+inline constexpr bool LORA_USE_LDO = false;
+inline constexpr int USER_BUTTON = 0;
+#else
+inline constexpr char TARGET_ID[] = "heltec-v4-r8-tft";
+inline constexpr char NAME[] = "Heltec V4-R8 Expansion V2";
+inline constexpr uint16_t DISPLAY_WIDTH = 240, DISPLAY_HEIGHT = 320;
+inline constexpr uint8_t DISPLAY_ROTATION = 0;
+inline constexpr bool DISPLAY_SHARED_WITH_SD = true;
 inline constexpr int VEXT_ENABLE = 40; // Active low; display, SD, touch pullups.
 inline constexpr int LCD_SCK = 16;
 inline constexpr int LCD_MOSI = 15;
@@ -145,5 +162,6 @@ inline constexpr int BATTERY_ADC = 1;
 inline constexpr float BATTERY_DIVIDER = 4.9f; // (390k + 100k) / 100k.
 // Keep 1.0 until a multimeter calibration is measured for the actual unit.
 inline constexpr float BATTERY_CALIBRATION = 1.0f;
+#endif
 #endif
 }

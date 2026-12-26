@@ -12,6 +12,7 @@
 #include <TunnelMeshDecode.h>
 #include <new>
 #include "ui.h"
+#include "battery_level.h"
 #include "version.h"
 #include "shutdown_guard.h"
 #include "resource_memory.h"
@@ -49,6 +50,7 @@ esp_timer_handle_t quietTimer=nullptr;
 uint32_t totals[3]{},lastAlert=0,reconTotal=0;
 uint32_t meshDecoded=0,meshUnknown=0;
 alerts::Scheduler alertPlayer(hw::alertTone);
+bool previewingTone=false;
 alerts::AlertHistory alertHistory;
 bool alertHistoryNotice=false;
 StaticQueue_t captureQueueControl;
@@ -91,8 +93,17 @@ void callback(ui::Action action,int field,const char* value) {
   else {++chatActions.dropped;strlcpy(model.notice,"Busy: please try again",sizeof(model.notice));}
   memset(request.value,0,sizeof(request.value));
 }
+const char* publicChatPreset="";
+messaging::Settings activeChatSettings() {
+  auto settings=config.messages;
+  if(publicChatPreset[0]) {
+    settings.meshtastic_channel[0]=0;
+    memset(settings.meshtastic_key,0,sizeof(settings.meshtastic_key));settings.meshtastic_key_length=0;
+  }
+  return settings;
+}
 const char* defaultMessageChannel() {
-  const auto* preset=lora_profiles::findModemPreset(config.meshtastic_preset);
+  const auto* preset=lora_profiles::findModemPreset(publicChatPreset[0]?publicChatPreset:config.meshtastic_preset);
   return preset?preset->name:"LongFast";
 }
 uint32_t messageUtc(){const auto clock=currentFix();return clock.utc_age_ms<=1500?utcSeconds(clock.utc):0;}
@@ -119,14 +130,14 @@ bool stopMessages() {
   return restoreAfterMessages()&&messageOwner==MessageOwner::Off;
 }
 void finishMessageStart() {
-  if(!messaging::begin(requestedMessageProtocol,config.messages,defaultMessageChannel(),messaging::platformStorage())||
-      !scannersMessagesBegin(requestedMessageProtocol)){
+  if(!messaging::begin(requestedMessageProtocol,activeChatSettings(),defaultMessageChannel(),messaging::platformStorage())||
+      !scannersMessagesBegin(requestedMessageProtocol,publicChatPreset)){
     messaging::end();scannersConfigureLoRa();restoreAfterMessages();
     strlcpy(model.notice,"Messages unavailable; check radio/identity",sizeof(model.notice));return;
   }
   messageOwner=MessageOwner::Active;model.notice[0]=0;
 }
-void startMessages(int protocol) {
+void startMessages(int protocol,const char* preset="") {
   if(protocol!=1&&protocol!=2){strlcpy(model.notice,"Choose Meshtastic or MeshCore",sizeof(model.notice));return;}
   if(messageOwner!=MessageOwner::Off){strlcpy(model.notice,"Stop current Messages mode first",sizeof(model.notice));return;}
   if(capturing||stopping||!loggerIdle()||uploaderBusy()||!ready||shutdownPending||quietActive){
@@ -135,6 +146,16 @@ void startMessages(int protocol) {
   if(!config.lora_enabled||!regionHardwareCompatible()||!loraReady()){
     strlcpy(model.notice,"Set a valid LoRa region and connect radio",sizeof(model.notice));return;
   }
+  if(preset[0] && (protocol!=1 || (strcmp(preset,"LONG_FAST") && strcmp(preset,"LONG_TURBO")))) {
+    strlcpy(model.notice,"Unknown public preset",sizeof(model.notice));return;
+  }
+  if(preset[0]) {
+    lora_profiles::Profile profile;
+    if(!lora_profiles::makeProfile(config.region,preset,0,profile) || !lora_profiles::selectable(profile)) {
+      strlcpy(model.notice,"Preset unavailable in this region",sizeof(model.notice));return;
+    }
+  }
+  publicChatPreset=!preset[0]?"":!strcmp(preset,"LONG_FAST")?"LONG_FAST":"LONG_TURBO";
   requestedMessageProtocol=static_cast<mesh::Protocol>(protocol);cancelMessageStart=false;
   if(!board::HAS_KEYBOARD){finishMessageStart();return;}
   messageMaintenanceResult=0;messageOwner=MessageOwner::Pausing;
@@ -166,15 +187,24 @@ void emitDetectionAlert(const Observation& event,bool allowed,uint32_t now) {
     strlcpy(model.notice,"Alert history full; capture continues",sizeof(model.notice));
     alertHistoryNotice=true;
   }
-  if(seen!=alerts::HistoryStatus::Unseen || (lastAlert && now-lastAlert<1000))return;
-  if(alertPlayer.request(event.detection,now)) {
+  const auto cue=alerts::patternFor(event.detection);
+  if(seen!=alerts::HistoryStatus::Unseen || (cue!=alerts::PatternId::Axon && lastAlert && now-lastAlert<1000))return;
+  if(alertPlayer.request(cue,now)) {
+    previewingTone=false;
     alertHistory.remember(uint8_t(event.kind),event.address_type,event.address);
     lastAlert=now;
   }
 }
+void previewTone(int index) {
+  if(shutdownPending || quietActive || !hw::alertAudioReady() || index<0 || unsigned(index)>=alerts::galleryCount)return;
+  alertPlayer.cancel();
+  alertPlayer.setEnabled(true);
+  previewingTone=alertPlayer.request(alerts::galleryPattern(unsigned(index)),millis());
+}
 void serviceAlerts() {
-  alertPlayer.setEnabled(capturing.load() && captureMode.load()==CaptureMode::Recon &&
-      model.recon && config.buzzer && hw::alertAudioReady() && !shutdownPending && !quietActive);
+  previewingTone=previewingTone && alertPlayer.active();
+  const bool reconSound=capturing.load() && captureMode.load()==CaptureMode::Recon && model.recon && config.buzzer;
+  alertPlayer.setEnabled((previewingTone || reconSound) && hw::alertAudioReady() && !shutdownPending && !quietActive);
   alertPlayer.tick(millis());
 }
 void consume(Observation& event) {
@@ -255,6 +285,13 @@ void consume(Observation& event) {
     const auto& decoded=event.mesh_data;
     if(decoded.protocol==mesh::Protocol::MeshCore && decoded.has_node)
       memcpy(selected->evidence,decoded.public_key,32); // Full key for dedup; short UI ID is display-only.
+    if(event.mode==CaptureMode::Wardriver && decoded.has_text && decoded.status==mesh::Status::Decoded) {
+      lt::MeshHeader header;
+      const bool mt=decoded.protocol==mesh::Protocol::Meshtastic &&
+          lt::parseMeshHeader(event.raw,event.length,header) && header.to==UINT32_MAX;
+      if(mt || (decoded.protocol==mesh::Protocol::MeshCore && decoded.channel_mac_valid))
+        snprintf(model.last_channel_text,sizeof(model.last_channel_text),"%s: %.57s",mt?"MT":"MC",decoded.text);
+    }
     if(decoded.has_position)snprintf(selected->label,sizeof(selected->label),"Node %.5f %.5f",decoded.latitude_i*1e-7,decoded.longitude_i*1e-7);
     else if(decoded.has_text)snprintf(selected->label,sizeof(selected->label),"Text: %.24s",decoded.text);
     else if(!selected->label[0])snprintf(selected->label,sizeof(selected->label),"%s / %s",mesh::statusName(decoded.status),mesh::authenticationName(decoded.authentication));
@@ -315,6 +352,7 @@ void requestSession() {
   memset(totals,0,sizeof(totals));
   meshDecoded=meshUnknown=0;
   reconTotal=0;
+  model.last_channel_text[0]=0;
   for(auto& summary:summaries) summary=Summary{};
   if(mode==CaptureMode::Recon) {alertHistory.reset();alertHistoryNotice=false;lastAlert=0;}
   startCapture(id,mode);
@@ -340,6 +378,7 @@ void selectMode(bool recon) {
   if(capturing.load()) requestSession();
   model.recon=recon;
   memset(totals,0,sizeof(totals)); reconTotal=0;
+  model.last_channel_text[0]=0;
   for(auto& summary:summaries) summary=Summary{};
   strlcpy(model.notice,stopping?"Closing old session; wait to Start":"Mode selected. Press Start.",sizeof(model.notice));
 }
@@ -369,7 +408,7 @@ void performActions() {
     if(!result.active||!result.status[0])strlcpy(model.notice,fallback,sizeof(model.notice));
   };
   switch(action.action) {
-    case ui::Action::StartMessages: startMessages(action.field);break;
+    case ui::Action::StartMessages: startMessages(action.field,action.value);break;
     case ui::Action::StopMessages:
       if(stopMessages())strlcpy(model.notice,"Messages stopped; capture ready",sizeof(model.notice));
       else if(!model.notice[0])strlcpy(model.notice,"Stopping Messages; please wait",sizeof(model.notice));
@@ -393,6 +432,9 @@ void performActions() {
       break;
     }
     case ui::Action::SaveMessagingSetting:
+      if(messaging::active() && publicChatPreset[0] && (action.field==1 || action.field==2)) {
+        strlcpy(model.notice,"Choose saved channel to edit its name/key",sizeof(model.notice));break;
+      }
       if(capturing||stopping||!loggerIdle()||uploaderBusy()||messaging::busy())strlcpy(model.notice,"Wait for capture/upload/message to finish",sizeof(model.notice));
       else if(!storageReady())strlcpy(model.notice,"Insert SD to save messaging settings",sizeof(model.notice));
       else {
@@ -401,8 +443,8 @@ void performActions() {
         if(before.active)messaging::setTransmit(false);
         xSemaphoreTake(busMutex,portMAX_DELAY);
         const bool saved=saveMessagingSetting(action.field,action.value);xSemaphoreGive(busMutex);
-        const bool applied=saved&&messaging::updateSettings(config.messages,defaultMessageChannel());
-        const bool restored=!before.active||scannersMessagesBegin(before.protocol);
+        const bool applied=saved&&messaging::updateSettings(activeChatSettings(),defaultMessageChannel());
+        const bool restored=!before.active||scannersMessagesBegin(before.protocol,publicChatPreset);
         if(restored&&before.active&&before.tx_enabled)messaging::setTransmit(true);
         if(!restored)messaging::radioFailure("Radio restart failed; stop Messages");
         strlcpy(model.notice,!restored?"Radio restart failed; stop Messages":applied?"Messaging settings saved":"Invalid setting or save failed",sizeof(model.notice));
@@ -424,8 +466,10 @@ void performActions() {
       else if(!uploaderRequest(action.field)) strlcpy(model.notice,"Upload unavailable; check settings",sizeof(model.notice));
       break;
     case ui::Action::CancelUpload: uploaderCancel(); startAfterUpload=false; break;
+    case ui::Action::StopCapture: if(capturing.load())requestSession();break;
     case ui::Action::ToggleSession: requestSession(); break;
     case ui::Action::ToggleMode: selectMode(action.field==1); break;
+    case ui::Action::PreviewTone: previewTone(action.field);break;
     case ui::Action::ToggleAlerts:
       config.buzzer=action.field==1;
       if(!config.buzzer)alertPlayer.setEnabled(false);
@@ -511,7 +555,7 @@ void performActions() {
 void refreshModel() {
   messaging::view(model.messages);
   model.messages_transitioning=messageOwner==MessageOwner::Pausing||messageOwner==MessageOwner::Restoring;
-  model.running=capturing; model.sd=storageReady(); model.lora_ready=loraReady();
+  model.saving=stopping;model.running=capturing; model.sd=storageReady(); model.lora_ready=loraReady();
   model.wifi=totals[0]; model.ble=totals[1]; model.lora=totals[2];
   model.drops=counters.ingress_drops+counters.log_drops;
   model.errors=counters.storage_errors+counters.radio_errors+counters.malformed;
@@ -603,6 +647,7 @@ void serialStatus() {
     (unsigned long)uploadMetrics.runs,(unsigned long)uploadMetrics.min_free,(unsigned long)uploadMetrics.smallest_block,
     (unsigned long)uploadMetrics.stack_margin,(unsigned long)uploadMetrics.self_check,
     (unsigned long)uploadMetrics.ready_free,(unsigned long)uploadMetrics.ready_block);
+  Serial.printf("LT BATTERY mv=%ld estimated_percent=%d\n",std::isfinite(model.battery)?long(model.battery*1000+0.5f):-1L,ui::estimatedBatteryPercent(model.battery));
   // Only receiver settings and counters: never packet contents, keys or locations.
   Serial.printf("LT CHAT owner=%u active=%u tx=%u identity_ready=%u contacts=%u inbox=%u pending=%u workspace=%u\n",
       unsigned(messageOwner),chat.active,chat.tx_enabled,chat.identity_ready,unsigned(chat.contact_count),unsigned(chat.history_count),messaging::busy(),unsigned(messaging::workspaceBytes()));
@@ -722,6 +767,7 @@ void serialCommands() {
         else if(!strcmp(command,"tunnel start")) { if(!capturing.load()) requestSession(); serialStatus(); }
         else if(!strcmp(command,"tunnel stop")) { if(capturing.load()) requestSession(); serialStatus(); }
         else if(!strcmp(command,"tunnel status")) serialStatus();
+        else if(!strcmp(command,"tunnel test-siren")) {previewTone(0);Serial.printf("LT PREVIEW started=%d\n",previewingTone);}
         else if(!strcmp(command,"tunnel chat-mt")) {startMessages(1);serialStatus();}
         else if(!strcmp(command,"tunnel chat-mc")) {startMessages(2);serialStatus();}
         else if(!strcmp(command,"tunnel chat-stop")) {stopMessages();serialStatus();}
@@ -851,7 +897,7 @@ void loop() {
     }
   }
   static uint32_t lastBattery=0;
-  if(millis()-lastBattery>5000) { model.battery=hw::batteryVolts(); lastBattery=millis(); }
+  if(!lastBattery || millis()-lastBattery>=5000) { model.battery=hw::batteryVolts(); lastBattery=millis(); }
   if(startAfterUpload && !uploaderBusy()) { startAfterUpload=false; requestSession(); }
   uploaderTick(messageOwner==MessageOwner::Off && ready && !capturing.load() && !stopping && loggerIdle() && !shutdownPending && !startAfterUpload,ui::allowsBackgroundUpload(),ui::allowsUploadJobPolling());
   refreshModel();

@@ -32,6 +32,7 @@ def compiler() -> str:
 def crypto_directory(explicit: Path | None) -> Path:
     candidates = [explicit] if explicit else [
         ROOT / ".pio/libdeps/heltec-v4-r8-tft/Crypto",
+        ROOT / ".pio/libdeps/wio-tracker-l2-pro/Crypto",
         ROOT / ".pio/libdeps/cardputer-adv-lora1262/Crypto",
     ]
     for candidate in candidates:

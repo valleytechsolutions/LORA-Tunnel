@@ -12,6 +12,8 @@ void uploadHostFree(void*);
 #undef malloc
 #undef free
 uint32_t hostMillis=1000;
+unsigned displayReleases=0, uploadSleeps=0;
+namespace ui {void prepareForUpload(){++displayReleases;}}
 namespace host {
 bool (*idleHook)()=nullptr;bool registerIdleOK=true,runIdle=true;unsigned idleCalls=0;void(*afterIdle)()=nullptr;
 void(*task)(void*)=nullptr;void* taskArg=nullptr;
@@ -73,6 +75,7 @@ void esp_deregister_freertos_idle_hook_for_cpu(bool(*hook)(),unsigned core){
 }
 void vTaskDelay(uint32_t n){
   hostMillis+=n;
+  if(n==1 && !host::idleHook && !host::workerTask)++uploadSleeps;
   if(host::idleHook&&host::runIdle){host::idleHook();++host::idleCalls;if(host::afterIdle){auto callback=host::afterIdle;host::afterIdle=nullptr;callback();}}
 
   if(host::parkDeferred) {
@@ -176,6 +179,7 @@ void reset(int service=0) {
   config.auto_wigle=service==0;config.auto_wardrift=service==1;config.auto_wdgwars=service==2;
   busy=false;cancelled=false;requests=retryMask=jobPollMask=authBlocked=0;nextRetry=nextJobPoll=0;associationFailures=0;wasIdle=false;initialPending=true;settingsEpoch=1;
   uploadRuns=uploadMinFree=uploadSmallestBlock=uploadStackMargin=selfCheckState=uploadReadyFree=uploadReadyBlock=0;
+  uploadInFlight=0;uploadSleeps=displayReleases=0;
   uploaderBegin();host::files[sourcePath]=session();
 }
 void task(){
@@ -228,6 +232,21 @@ int main() {
   expect(call.headers.at("Authorization")=="Basic dGVzdG5hbWU6dGVzdHRva2Vu","WiGLE Basic header encoded correctly");
   expect(metadataHas("\"state\":\"accepted\""),"receipt persisted");const auto original=host::files[sourcePath];restart();automatic();expect(host::calls.size()==1,"restart never resends accepted chunk");expect(host::files[sourcePath]==original,"native log unchanged");
 
+  reset();uploadInFlight=UploadMarker;restart();uploaderTick(true);
+  expect(!host::task&&automaticPaused,"interrupted upload pauses automatic retry after reboot");
+  manual(0);
+  expect(host::calls.size()==1&&!automaticPaused&&!uploadInFlight,"manual recovery clears the interrupted upload guard");
+#if defined(LORA_TUNNEL_CARDPUTER_ADV)
+  expect(displayReleases==1,"main task releases the Cardputer canvas for network uploads");
+#endif
+  reset();
+  std::string skipped(70000,'x');skipped+='\n';
+  for(unsigned i=0;i<1000;++i)skipped+="bad json\n{}\n";
+  host::files[sourcePath].insert(host::files[sourcePath].find('\n')+1,skipped);
+  automatic();
+  expect(host::calls.size()==1&&host::calls[0].body.find("Synthetic AP")!=std::string::npos,
+         "reader drains oversized and invalid lines then exports the eligible record");
+  expect(uploadSleeps>=35,"hashing and filtered records let the idle task run");
   reset();host::files[sourcePath]=session(1,"wardriver",false);automatic();expect(host::calls.empty(),"open session is not uploaded");
   reset();host::files[sourcePath]=session(1,"recon");automatic();expect(host::calls.empty(),"Recon file is not uploaded");
   reset();host::files[sourcePath].insert(1,"\"synthetic\":true,");automatic();expect(host::calls.empty(),"synthetic session remains offline");
@@ -246,6 +265,10 @@ int main() {
 
   reset();host::scripts.push_back({401,"{}",7,false,false});automatic();restart();automatic();expect(host::calls.size()==1,"authentication pause survives reboot");strlcpy(config.wigle_token,"replacement",128);uploaderConfigChanged();automatic();expect(host::calls.size()==2,"credential change unblocks authentication pause");
   reset();host::scripts.push_back({0,"",7,true,false});automatic();expect(metadataHas("\"state\":\"uncertain\""),"lost POST receipt remains uncertain");restart();automatic();expect(host::calls.size()==1,"uncertain receipt not resent automatically");manual(0);expect(host::calls.size()==2,"explicit retry permits ambiguous request");
+  reset(2);host::scripts.push_back({0,"",7,false,true,MBEDTLS_ERR_SSL_ALLOC_FAILED});automatic();
+  expect(metadataHas("\"state\":\"retry\"")&&std::string(statusText).find("TLS memory low")!=std::string::npos,
+         "TLS allocation failure is visible and retryable before any body is sent");
+  expect(host::calls.front().body.empty()&&host::files[sourcePath]==session(),"TLS failure retains the source file");
   reset();host::scripts.push_back({0,"",7,false,true});automatic();expect(metadataHas("\"state\":\"retry\""),"failed TLS/open before body is safe to retry");hostMillis+=30001;automatic();expect(host::calls.size()==2,"safe retry runs after backoff");
   reset();for(int i=0;i<4;++i)host::scripts.push_back({503,"{}",7,false,false});automatic();hostMillis+=30001;automatic();hostMillis+=120001;automatic();hostMillis+=600001;automatic();expect(host::calls.size()==3,"per-source service retries stop after three failures");
   manual(0);expect(host::calls.size()==4,"explicit manual request resets exhausted per-file budget");

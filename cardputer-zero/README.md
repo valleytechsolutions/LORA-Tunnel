@@ -82,8 +82,8 @@ Transmit is **off by default**. The first time you send, the app asks you to tur
 
 Recon is the counter-surveillance mode from the Cardputer ADV firmware. It uses the same rules as that firmware's `lib/recon` classifier, and CI checks that both give the same answer on over 60,000 real and mutated frames. On the CardputerZero it knows more on top of those rules, from Dragon Detector and the public IEEE and Bluetooth registries.
 
-- **What it looks for.** ALPR camera vendors, Flock Safety devices, body cameras (Axon, WatchGuard, Digital Ally), Ring and other camera vendors, drones broadcasting FAA/ASTM **Remote ID** (with drone and operator position when sent), trackers (AirTag and Find My, SmartTag, Google Find My tags, Tile, Chipolo, iBeacons), camera glasses, acoustic sensors such as Raven, serial modules often used in card skimmers, and radio hacking tools like the Flipper Zero. It also knows dashcams and fleet cameras (BlackVue, Thinkware, 70mai, Lytx, Samsara), in-car fleet routers (Sierra Wireless, CradlePoint), Sonos speakers with microphones, the Dragon Detector fox test beacon, and whether a Find My accessory such as an AirTag is away from its owner.
-- **Evil twins and advert spam.** An open network with the same name as a protected one nearby is flagged as a possible evil twin. A sudden flood of new Apple pop-up, Fast Pair, Swift Pair or tracker adverts is flagged as a BLE advert burst. Both follow Dragon Detector's rules: several access points sharing a name, or a crowd's normal phones, are not flagged.
+- **What it looks for.** ALPR camera vendors, Flock Safety devices, body cameras (Axon, WatchGuard, Digital Ally), Ring and other camera vendors, drones broadcasting FAA/ASTM **Remote ID** (with drone and operator position when sent), trackers (AirTag and Find My, SmartTag, Google Find My tags, Tile, Chipolo, iBeacons), camera glasses, acoustic sensors such as Raven, serial modules often used in card skimmers, and radio hacking tools like the Flipper Zero. It also knows dashcams and fleet cameras (BlackVue, Thinkware, 70mai, Lytx, Samsara), in-car fleet routers (Sierra Wireless, CradlePoint), possible Sonos speakers, the Dragon Detector fox test beacon, and Find My separation adverts.
+- **Evil twins and advert spam.** An open network with the same name as a protected one nearby is flagged as a possible evil twin. A sudden flood of new Apple pop-up, Fast Pair, Swift Pair or tracker adverts is flagged as a BLE advert burst. Shared names alone do not trigger a warning. Guest networks and crowds can cause false alarms.
 - **Categories.** You can turn each of the 18 categories on or off. Fleet routers, smart speakers and the fox beacon start off, because they are common and rarely a concern.
 - **Confidence.** Every match is graded low, medium or strong with the evidence behind it, such as a registered vendor prefix, a known advertisement, or a Remote ID message. Random and locally administered addresses never count as vendor evidence. By default the list shows low and up, and alerts start at medium. Both are adjustable.
 - **Alerts.** A banner and a tone for new matches, repeated only after five quiet minutes.
@@ -95,20 +95,20 @@ Recon runs alongside LoRa capture. It scans Wi-Fi through NetworkManager (or `iw
 
 ## Controls
 
-The CardputerZero keyboard works like the Cardputer ADV build: `;` `.` `,` `/` are Up, Down, Left and Right, and `` ` `` is Escape. Real arrow keys work too.
+The arrow keys printed on `F` `X` `Z` `C` are Up, Down, Left and Right, and they work without `Fn` everywhere except text fields, where they type letters. As on the Cardputer ADV build, `;` `.` `,` `/` are also Up, Down, Left and Right, and `` ` `` is Escape. A USB keyboard's arrow keys work too; its letters stay letters.
 
 | Key | Action |
 | --- | --- |
 | `Space` | Start or stop wardriving (LoRa, plus Wi-Fi and BLE), from Home or Wardrive |
 | `Enter` / `Esc` | Open / back |
 | `W` `R` `M` `N` | Jump to Wardrive, Recon, Messages, Nodes |
-| `P` `S` `C` `H` | Jump to Packets, Sessions, Settings, Help |
+| `P` `S` `V` `H` | Jump to Packets, Sessions, Settings, Help |
 | `←` `→` | Hop to the previous or next profile while capturing |
 | `S` on Nodes | Change the sort order (recent, signal, count) |
 | `Space` on Recon | Start or stop Recon |
-| `A` / `S` / `C` on Recon | Show all devices / change sort / pick categories |
-| `F` on a Recon device | Signal finder |
-| `Enter` on Messages | Write a message (`Tab` changes channel, `Enter` sends) |
+| `A` / `S` / `G` on Recon | Show all devices / change sort / pick categories |
+| `G` on a Recon device | Signal finder |
+| `Enter` or `W` on Messages | Write a message (`Tab` changes channel, `Enter` sends) |
 | `E` / `D` on a session | Export / delete |
 
 **Help** on the Home screen lists every key.
@@ -132,7 +132,7 @@ Updates come through the Store too: it marks LORA Tunnel when a new version is o
 Connect the CardputerZero to Wi-Fi. Open a terminal on it, or SSH in from a computer (`ssh pi@<device-ip>`; run `hostname -I` on the device to find its address). Then paste:
 
 ```sh
-curl -fL -o /tmp/lora-tunnel.deb https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/cardputer-zero-v1.3.0/lora-tunnel-cardputer-zero.deb && sudo apt install -y /tmp/lora-tunnel.deb && sudo reboot
+curl -fL -o /tmp/lora-tunnel.deb https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/cardputer-zero-v1.2.1/lora-tunnel-cardputer-zero.deb && sudo apt install -y /tmp/lora-tunnel.deb && sudo reboot
 ```
 
 It downloads the release, installs it with its few Python dependencies, and restarts. LORA Tunnel then appears in APPLaunch. To update later, run the same command with the newer version number. All releases are on the [releases page](https://github.com/valleytechsolutions/LORA-Tunnel/releases).
@@ -168,7 +168,7 @@ Settings are grouped into Radio, Channels, Messaging, Wi-Fi / BLE and Recon. Set
 
 ## Hardware notes
 
-The Cap LoRa-1262 is driven directly: SX1262 on SPI0 CE1 (`/dev/spidev0.1`), BUSY GPIO22, DIO1 GPIO23, RESET GPIO26, the 3.0 V TCXO on DIO3, and the PI4IOE5V6408 RF switch at I²C1 0x43. GNSS is read from `/dev/ttyS0` at 115200 baud, or through gpsd when it's running. The cap covers 868 to 923 MHz, so profiles outside that band (such as `meshcore-US-SOCAL` at 927.875 MHz) are listed as out of band rather than tuned.
+The Cap LoRa-1262 is driven directly: SX1262 on SPI0 CE1 (`/dev/spidev0.1`), BUSY GPIO22, DIO1 GPIO23, RESET GPIO26, the 3.0 V TCXO on DIO3, and the PI4IOE5V6408 RF switch at I²C1 0x43. GNSS is read from `/dev/ttyS0` at 115200 baud, or through gpsd when it's running. The cap’s nominal range is 868 to 923 MHz. Transmission stays within that range. The 923.125 MHz MeshCore profiles for Brazil, South Australia / Western Australia and Queensland are receive-only. Reception was reported on a U214 in Brazil. Other out-of-band profiles such as `meshcore-US-SOCAL` remain unavailable.
 
 ## Build, test and publish
 

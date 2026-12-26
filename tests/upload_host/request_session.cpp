@@ -12,7 +12,7 @@ namespace ui {enum class Action{ToggleAlerts,Shutdown};}
 struct Fix{unsigned sample=0;};
 struct Observation {Kind kind=Kind::Start;CaptureMode mode=CaptureMode::Wardriver;unsigned session=0;Fix gps;uint64_t mono_ms=0;unsigned untouched=17;uint8_t address_type=0;char address[24]{};recon::Result detection;lora_scan::Status radio_coverage;};
 struct Summary{bool used=false;char id[24]{};};
-struct Model {char notice[100]{},shutdown_error[100]{};bool recon=false;} model;
+struct Model {char notice[100]{},shutdown_error[100]{},last_channel_text[64]{};bool recon=false;} model;
 struct Config {bool buzzer=true;unsigned recon_alert_min=2;} config;
 struct Counters {std::atomic<unsigned> storage_errors{0},log_drops{0};} counters;
 bool shutdownHadSession=false;unsigned shutdownAt=0,shutdownErrors=0,shutdownDrops=0;
@@ -38,6 +38,7 @@ bool alertAudioReady(){return audioReady;}
 }
 alerts::Scheduler alertPlayer(hw::alertTone);
 alerts::AlertHistory alertHistory;
+bool previewingTone=false;
 bool alertHistoryNotice=false;unsigned lastAlert=0;
 Observation queuedAlert;
 bool queueAlertOnDrain=false,drainSilent=true,stopSilent=true,endCaptureSilent=true;

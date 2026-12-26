@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "include/cardputer_logo_pixels.h"
 SPECS = (
     ("radio", "lora-tunnel-radio-logo.png", 74, 74, (0, 4, 8)),
-    ("vts", "vts-official-logo.png", 19, 20, (255, 255, 255)),
 )
 
 
@@ -54,7 +53,7 @@ def main() -> int:
     if args.check:
         if not OUTPUT.is_file() or OUTPUT.read_text(encoding="utf-8") != expected:
             parser.exit(1, "Cardputer logo pixels are stale; run tools/generate_cardputer_logos.py\n")
-        print("Cardputer logo pixels match original artwork; 11712 flash bytes, no runtime decoder")
+        print("Cardputer splash pixels match the original artwork")
     else:
         OUTPUT.write_text(expected, encoding="utf-8", newline="\n")
         print(OUTPUT)

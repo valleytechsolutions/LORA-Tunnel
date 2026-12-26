@@ -32,6 +32,7 @@ def build(out):
         app_dir = stage / PREFIX / "apps" / pkg
         shutil.copytree(HERE / "lora_tunnel_zero", app_dir / "lora_tunnel_zero",
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        shutil.copy2(HERE.parent / "include/alert_catalog.def", app_dir / "lora_tunnel_zero")
         launcher = stage / PREFIX / "bin" / manifest["bin_name"]
         launcher.parent.mkdir(parents=True)
         launcher.write_text("#!/bin/sh\ncd /%s/apps/%s || exit 1\nexec python3 -m lora_tunnel_zero \"$@\"\n"
@@ -51,6 +52,7 @@ def build(out):
         doc = stage / "usr/share/doc" / pkg
         doc.mkdir(parents=True)
         shutil.copy2(HERE / "LICENSE", doc / "copyright")
+        shutil.copy2(HERE.parent / "lib/recon/LICENSE-DragonDetector", doc)
         control = stage / "DEBIAN"
         control.mkdir()
         size = sum(f.stat().st_size for f in stage.rglob("*") if f.is_file()) // 1024

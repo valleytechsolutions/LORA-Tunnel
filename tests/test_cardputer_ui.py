@@ -24,7 +24,7 @@ class CardputerUiTests(unittest.TestCase):
             preview = module.render_commands(commands, bytes(256 * 5))
             # Replay the production logo drawing commands and compare every
             # pixel with the original-derived assets; no host PNG placeholder.
-            for spec, position in zip(logos.SPECS, ((83, 25), (220, 0))):
+            for spec, position in zip(logos.SPECS, ((83, 25),), strict=True):
                 _, filename, width, height, background = spec
                 left, top = position
                 actual = [None] * (width * height)
@@ -47,7 +47,8 @@ class CardputerUiTests(unittest.TestCase):
     def test_compiled_logo_assets_match_original_sources(self):
         logos = tool("generate_cardputer_logos")
         self.assertEqual(logos.OUTPUT.read_text(encoding="utf-8"), logos.generated_header())
-        self.assertEqual(sum(width * height * 2 for _, _, width, height, _ in logos.SPECS), 11712)
+        self.assertEqual([spec[0] for spec in logos.SPECS], ["radio"])
+        self.assertEqual(sum(width * height * 2 for _, _, width, height, _ in logos.SPECS), 74 * 74 * 2)
 
 
 if __name__ == "__main__":

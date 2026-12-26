@@ -4,8 +4,9 @@
   const selector = el("target-select"), confirm = el("confirm-target");
   const installer = el("installer"), status = el("install-status");
   const targets = {
-    "heltec-v4-r8-tft-high-band": {flash: 16777216, psram: 8388608, version: "0.6.0", channel: "stable"},
-    "cardputer-adv-lora1262": {flash: 8388608, psram: 0, version: "0.6.0", channel: "stable"}
+    "heltec-v4-r8-tft-high-band": {guide: "USER_GUIDE", flash: 16777216, psram: 8388608, version: "0.6.1", channel: "stable"},
+    "cardputer-adv-lora1262": {guide: "CARDPUTER_ADV", flash: 8388608, psram: 0, version: "0.6.1", channel: "stable"},
+    "wio-tracker-l2-pro": {guide: "WIO_TRACKER_L2_PRO", flash: 16777216, psram: 8388608, version: "0.6.1", channel: "stable"}
   };
   let catalog, ready = false, selection = 0, reason = "Checking release metadata…";
   const localAcceptance = () => ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) &&
@@ -34,10 +35,10 @@
           !hash(r.factory_sha256) || !safeName(r.factory_file) ||
           !safeName(r.source_file) || !safeName(r.sd_file) ||
           r.manifest !== "firmware/" + r.target + "/manifest.json" ||
-          r.guide !== "targets/" + r.target + "/guides/" + (r.target === "cardputer-adv-lora1262" ? "CARDPUTER_ADV" : "USER_GUIDE") + ".html") {
+          r.guide !== "targets/" + r.target + "/guides/" + board.guide + ".html") {
         throw new Error("Release metadata mismatch");
       }
-      if ((r.target === "cardputer-adv-lora1262" || r.app_file !== undefined) && (!safeName(r.app_file) || !hash(r.app_sha256))) throw new Error("Launcher metadata mismatch");
+      if ((r.target !== "heltec-v4-r8-tft-high-band" || r.app_file !== undefined) && (!safeName(r.app_file) || !hash(r.app_sha256))) throw new Error("Launcher metadata mismatch");
       const response = await fetch(r.manifest, {cache: "no-store"});
       if (!response.ok) throw new Error("Manifest unavailable");
       const manifest = await response.json();
@@ -85,8 +86,8 @@
   fetch("catalog.json", {cache: "no-store"}).then(async response => {
     if (!response.ok) throw new Error("Catalog unavailable");
     catalog = await response.json();
-    if (catalog.schema !== 2 || !Array.isArray(catalog.targets) || catalog.targets.length !== 2 ||
-        new Set(catalog.targets.map(t => t.target)).size !== 2 ||
+    if (catalog.schema !== 2 || !Array.isArray(catalog.targets) || catalog.targets.length !== Object.keys(targets).length ||
+        new Set(catalog.targets.map(t => t.target)).size !== Object.keys(targets).length ||
         catalog.targets.some(t => !targets[t.target])) throw new Error("Catalog mismatch");
     await choose();
   }).catch(() => {

@@ -6,6 +6,7 @@
 #include <initializer_list>
 #include <unity.h>
 #include "alert_tones.h"
+#include "battery_level.h"
 // Native excludes src/. Exercise the exact production translation unit.
 #include "../../src/alert_tones.cpp"
 using namespace tunnel;
@@ -34,7 +35,7 @@ void test_all_original_patterns_are_short_bounded_and_distinct() {
     const auto& cue=pattern(PatternId(id)); Reader reader; Note note;
     TEST_ASSERT_TRUE(reader.begin(cue.text,cue.length));
     TEST_ASSERT_TRUE(reader.durationMs()<=MAX_PATTERN_MS);
-    TEST_ASSERT_TRUE(reader.noteCount()>=3 && reader.noteCount()<=MAX_PATTERN_NOTES);
+    TEST_ASSERT_TRUE(reader.noteCount()>=2 && reader.noteCount()<=MAX_PATTERN_NOTES);
     unsigned count=0,total=0,nonzero=0;
     while(reader.next(note)) {
       TEST_ASSERT_TRUE(note.duration_ms>0); TEST_ASSERT_TRUE(note.frequency_hz<=3951);
@@ -42,7 +43,7 @@ void test_all_original_patterns_are_short_bounded_and_distinct() {
     }
     TEST_ASSERT_EQUAL_UINT(reader.noteCount(),count);
     TEST_ASSERT_EQUAL_UINT(reader.durationMs(),total);
-    TEST_ASSERT_TRUE(nonzero>=3);
+    TEST_ASSERT_TRUE(nonzero>=2);
     TEST_ASSERT_FALSE(reader.next(note));
     for(unsigned other=1;other<id;++other) TEST_ASSERT_NOT_EQUAL(0,std::strcmp(cue.text,pattern(PatternId(other)).text));
   }
@@ -116,7 +117,11 @@ void test_each_motif_finishes_once_and_never_loops() {
     TEST_ASSERT_TRUE(player.request(PatternId(id),100));
     for(uint32_t now=101;now<=1300;++now) player.tick(now);
     TEST_ASSERT_FALSE(player.active());
-    const size_t emitted=pulseCount,notes=sounds(); TEST_ASSERT_TRUE(notes>=3);
+    Reader expected; Note note; unsigned voiced=0;
+    const auto& cue=pattern(PatternId(id));
+    TEST_ASSERT_TRUE(expected.begin(cue.text,cue.length));
+    while(expected.next(note))voiced+=note.frequency_hz!=0;
+    const size_t emitted=pulseCount; TEST_ASSERT_EQUAL_UINT(voiced,sounds());
     TEST_ASSERT_EQUAL_UINT16(0,pulses[pulseCount-1].hz);
     player.tick(20000); player.tick(30000);
     TEST_ASSERT_EQUAL_UINT(emitted,pulseCount);
@@ -210,8 +215,31 @@ void test_runtime_reader_scheduler_mapping_and_history_do_not_allocate() {
   player.setEnabled(false); history.check(1,0,"02:00:00:00:00:01"); history.full(); history.size(); history.reset();
   TEST_ASSERT_TRUE(admitted); TEST_ASSERT_EQUAL_UINT(before,allocations);
 }
+void test_battery_estimate_and_shared_siren() {
+  TEST_ASSERT_EQUAL_INT(-1,ui::estimatedBatteryPercent(NAN));
+  TEST_ASSERT_EQUAL_INT(-1,ui::estimatedBatteryPercent(5.0f));
+  TEST_ASSERT_EQUAL_INT(0,ui::estimatedBatteryPercent(3.2f));
+  TEST_ASSERT_EQUAL_INT(50,ui::estimatedBatteryPercent(3.85f));
+  TEST_ASSERT_EQUAL_INT(75,ui::estimatedBatteryPercent(4.0f));
+  TEST_ASSERT_EQUAL_INT(100,ui::estimatedBatteryPercent(4.25f));
+  int previous=-1;
+  for(int mv=3000;mv<=4300;++mv) {
+    const int percent=ui::estimatedBatteryPercent(mv/1000.f);
+    TEST_ASSERT_TRUE(percent>=previous && percent<=100);
+    previous=percent;
+  }
+  TEST_ASSERT_EQUAL_STRING("Axon siren",galleryNames[0]);
+  TEST_ASSERT_EQUAL_UINT8(unsigned(PatternId::Axon),unsigned(galleryPattern(0)));
+  const auto& siren=pattern(galleryPattern(0));Reader reader;Note n;
+  TEST_ASSERT_TRUE(reader.begin(siren.text,siren.length));
+  const unsigned hz[]={880,1760,880,1760,0,880,1760,880};
+  for(auto expected:hz) { TEST_ASSERT_TRUE(reader.next(n));TEST_ASSERT_EQUAL_UINT(expected,n.frequency_hz); }
+  TEST_ASSERT_FALSE(reader.next(n));
+}
+
 int main(int,char**) {
  UNITY_BEGIN();
+ RUN_TEST(test_battery_estimate_and_shared_siren);
  RUN_TEST(test_all_original_patterns_are_short_bounded_and_distinct);
  RUN_TEST(test_reader_exact_notes_sharps_dots_pauses_and_explicit_lengths);
  RUN_TEST(test_malformed_reader_never_plays_a_valid_prefix_or_divides_by_zero);

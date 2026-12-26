@@ -181,9 +181,10 @@ const uint8_t* chatFrame=nullptr;
 size_t chatFrameLength=0;
 uint32_t chatDeadline=0,chatRetryAt=0,chatRequestedAt=0,chatNextTxAt=0;
 uint32_t chatAirtimeMs=0;
+uint32_t chatRxActivity=0,chatRxActivityAt=0;
 uint32_t chatBudgetAt=0,chatBudgetDuration=0;
 bool chatBudgetArmed=false;
-#if !defined(LORA_TUNNEL_CARDPUTER_ADV)
+#if !defined(LORA_TUNNEL_CARDPUTER_ADV) && !defined(LORA_TUNNEL_WIO_L2_PRO)
 // Persistent table: GPIO5=CTX, GPIO2=CSD; SX1262 DIO2 controls CPS.
 Module::RfSwitchMode_t frontendModes[]={
   {Module::MODE_IDLE,{HIGH,LOW}}, {Module::MODE_RX,{HIGH,HIGH}},
@@ -280,7 +281,7 @@ bool applyRadioProfile(const lora_scan::Snapshot& profile,bool initialize) {
   return true;
 }
 void installTransmitSwitching() {
-#if !defined(LORA_TUNNEL_CARDPUTER_ADV)
+#if !defined(LORA_TUNNEL_CARDPUTER_ADV) && !defined(LORA_TUNNEL_WIO_L2_PRO)
   const uint32_t pins[]={board::FEM_CTX,board::FEM_ENABLE,RADIOLIB_NC,RADIOLIB_NC,RADIOLIB_NC};
   frontendModes[1].values[0]=config.lna?LOW:HIGH;
   radio.setRfSwitchTable(pins,frontendModes);
@@ -610,7 +611,7 @@ void serviceRadioHop() {
   radioDwell.reset(millis(),config.lora_dwell_ms);
 }
 bool restoreChatReceiveLocked() {
-  radioIRQ=false;stopRadioListen();
+  chatRxActivity=0;radioIRQ=false;stopRadioListen();
   bool ok=radio.standby()==RADIOLIB_ERR_NONE;
   if(ok){hw::setLoRaFrontend(true,config.lna);ok=hw::loraFrontendPresent()&&armRadioReceive()==RADIOLIB_ERR_NONE;}
   chatPhase=ChatPhase::Receive;
@@ -660,6 +661,8 @@ void serviceMessages() {
       }
     }else{
       const auto irq=radio.getIrqFlags();
+      const auto activity=irq&(RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED|RADIOLIB_SX126X_IRQ_HEADER_VALID);
+      if(activity!=chatRxActivity){chatRxActivity=activity;chatRxActivityAt=now;}
       if(radioIRQ.exchange(false)||(irq&RADIOLIB_SX126X_IRQ_RX_DONE)){
         const size_t size=radio.getPacketLength();
         if(size&&size<=sizeof(received)&&radio.readData(received,size)==RADIOLIB_ERR_NONE){receivedLength=size;++radioStatus.received[radioSlot];}
@@ -667,8 +670,12 @@ void serviceMessages() {
         if(!restoreChatReceiveLocked())failed=true;
       }else if(chatFrame&&uint32_t(now-chatRequestedAt)>20000){
         completed=true;chatFrame=nullptr;chatFrameLength=0;
-      }else if(!(irq&(RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED|RADIOLIB_SX126X_IRQ_HEADER_VALID))&&
-               int32_t(now-chatRetryAt)>=0&&!chatBudgetArmed){
+      }else if(activity && uint32_t(now-chatRxActivityAt)>=maximumPacketMs){
+        // A preamble without a completed packet leaves the SX1262 activity bits latched.
+        // Clear only those bits. A racing RX_DONE and its FIFO remain available next tick.
+        if(radio.clearIrqFlags(activity)!=RADIOLIB_ERR_NONE && !restoreChatReceiveLocked())failed=true;
+        chatRxActivity=0;
+      }else if(!activity&&int32_t(now-chatRetryAt)>=0&&!chatBudgetArmed){
         if(!chatFrame&&messaging::nextFrame(now,chatFrame,chatFrameLength))chatRequestedAt=now;
         if(chatFrame){
           stopRadioListen();radioIRQ=false;
@@ -1073,7 +1080,7 @@ const char* scanPhase() {
   if(quietLatched.load(std::memory_order_relaxed)) return "Quiet until reboot";
   switch(phase) { case Phase::Wifi:return "Wi-Fi passive"; case Phase::WifiResults:return "Wi-Fi results"; case Phase::ReconWifi:return "Recon Wi-Fi frames"; case Phase::Ble:return "BLE passive"; case Phase::Guard:return "Radio guard"; default:return "Ready"; }
 }
-bool scannersMessagesBegin(mesh::Protocol protocol) {
+bool scannersMessagesBegin(mesh::Protocol protocol,const char* publicPreset) {
   if(capturing.load()||quietLatched.load()||chatPhase!=ChatPhase::Off||!radioInitialized||!radioOK||!config.lora_enabled||!messaging::active())return false;
   const unsigned slot=protocol==mesh::Protocol::Meshtastic?0:protocol==mesh::Protocol::MeshCore?1:2;
   if(slot>1||!radioProfiles[slot].frequency_mhz)return false;
@@ -1083,7 +1090,15 @@ bool scannersMessagesBegin(mesh::Protocol protocol) {
   // A custom primary channel changes Meshtastic's AUTO frequency. Explicit
   // slots and custom raw PHY settings remain literal. This temporary tuning
   // never replaces the saved passive wardriving profile.
-  if(slot==0&&config.messages.meshtastic_channel[0]&&!config.meshtastic_slot){
+  if(publicPreset[0]) {
+    lora_profiles::Profile selected;
+    const auto* modem=lora_profiles::findModemPreset(publicPreset);
+    if(slot!=0 || !modem || !lora_profiles::makeProfile(config.region,publicPreset,0,selected) ||
+       !lora_profiles::selectable(selected))return false;
+    target.frequency_mhz=float(selected.frequency_mhz);target.bandwidth_khz=float(selected.bandwidth_khz);
+    target.sf=selected.sf;target.cr=selected.cr;target.preamble_symbols=selected.preamble;
+    strlcpy(target.name,modem->name,sizeof(target.name));
+  } else if(slot==0&&config.messages.meshtastic_channel[0]&&!config.meshtastic_slot){
     const auto* region=lora_profiles::find(config.region);
     const auto* modem=lora_profiles::findModemPreset(config.meshtastic_preset);
     if(region&&modem){
@@ -1097,7 +1112,7 @@ bool scannersMessagesBegin(mesh::Protocol protocol) {
   installTransmitSwitching();radioSlot=slot;radioStatus.active=target;radioStatus.combined=false;
   hw::setLoRaFrontend(true,config.lna);
   if(!hw::loraFrontendPresent()||armRadioReceive()!=RADIOLIB_ERR_NONE){radioOK=false;hw::setLoRaFrontend(false);return false;}
-  chatPhase=ChatPhase::Receive;chatFrame=nullptr;chatFrameLength=0;chatRetryAt=millis();return true;
+  chatPhase=ChatPhase::Receive;chatRxActivity=0;chatFrame=nullptr;chatFrameLength=0;chatRetryAt=millis();return true;
 }
 bool scannersMessagesCancelTx() {
   if(chatPhase==ChatPhase::Off)return true;

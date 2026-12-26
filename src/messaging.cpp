@@ -303,6 +303,7 @@ bool send(int contact,const std::uint8_t expectedKey[32],const char* text,std::u
   if(!makePendingFrame()){p=Pending{};status("Message encode failed");return false;}
   p.used=true;s.last_user_send=now;s.user_sent=true;
   Record record;record.protocol=s.protocol;record.outgoing=true;record.direct=p.direct;record.id=p.id;record.peer=p.contact.node;record.delivery=Delivery::Queued;
+  if(p.direct)std::memcpy(record.peer_key,p.contact.public_key,32);
   copy(record.name,sizeof(record.name),p.direct?p.contact.name:s.settings.name);copy(record.text,sizeof(record.text),text);addRecord(record);
   ++metrics.send_queued;status("Message queued");return true;
 }
@@ -393,6 +394,7 @@ void receive(const std::uint8_t* frame,std::size_t length,std::uint32_t now,std:
     if(direct)queueReceipt(parsed,*peer,now);
     if(!remember(header.from,header.id,direct))return;
     Record record;record.protocol=s.protocol;record.id=header.id;record.peer=header.from;record.direct=direct;record.authenticated=parsed.authenticated;
+    if(direct)std::memcpy(record.peer_key,peer->public_key,32);
     if(peer&&peer->name[0])copy(record.name,sizeof(record.name),peer->name);else std::snprintf(record.name,sizeof(record.name),"!%08lx",static_cast<unsigned long>(header.from));
     copy(record.text,sizeof(record.text),parsed.text);addRecord(record);++metrics.rx_text;status(direct?"Private message received":"Channel message received");return;
   }
@@ -425,7 +427,9 @@ void receive(const std::uint8_t* frame,std::size_t length,std::uint32_t now,std:
     if(seen)return;
     s.peers.last_time[i]=std::max(s.peers.last_time[i],message.timestamp);
     if(!remember(peerHash,message.timestamp,true))return;
-    Record record;record.protocol=s.protocol;record.id=message.timestamp;record.direct=record.authenticated=true;copy(record.name,sizeof(record.name),peer.name);copy(record.text,sizeof(record.text),message.text);addRecord(record);++metrics.rx_text;status("Private message received");return;
+    Record record;record.protocol=s.protocol;record.id=message.timestamp;record.direct=record.authenticated=true;
+    std::memcpy(record.peer_key,peer.public_key,32);
+    copy(record.name,sizeof(record.name),peer.name);copy(record.text,sizeof(record.text),message.text);addRecord(record);++metrics.rx_text;status("Private message received");return;
   }
   mc::Message group;
   if(mc::parseGroup(frame,length,mcKey(),mcKeyLength(),mc::platformCrypto(),group)){

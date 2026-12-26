@@ -9,8 +9,8 @@ confidence grades match the firmware, so a device is graded the same way on
 the Cardputer ADV, the Heltec V4 and the CardputerZero.
 
 With extras on (the default), the CardputerZero also knows fleet routers,
-dashcams, smart speakers, the Flipper Devices company ID and whether a Find My
-accessory is away from its owner, from the IEEE and Bluetooth SIG registries
+dashcams, smart speakers, the Flipper Devices company ID and Find My separation
+adverts, using the IEEE and Bluetooth SIG registries
 and Dragon Detector. tools/check_recon_parity.py compares with extras off.
 
 A result describes broadcast evidence. It does not establish that a device is
@@ -48,7 +48,7 @@ CATEGORY_LABELS = {
     "skimmer": "Serial-module candidate",
     "hacker": "Radio-tool candidate",
     "fleet": "Fleet / in-car router",
-    "listener": "Smart speaker (microphones)",
+    "listener": "Smart speaker candidate",
     "fox": "Dragon fox test beacon",
     "eviltwin": "SSID conflict (possible evil twin)",
     "burst": "BLE advert burst",
@@ -159,7 +159,7 @@ def extra_hint(mac, current):
 
 def _extra_ble(match, parsed):
     if match[1] == NONE and parsed["sonos"]:
-        return ("Listener", MEDIUM, "Sonos company ID; speaker with microphones, activity unverified")
+        return ("Listener", MEDIUM, "Sonos company ID, model and activity unverified")
     if parsed["flipper_company"] and (match[1] == NONE or (match[0] == "Flipper" and match[1] < MEDIUM)):
         return ("Flipper", MEDIUM, "Flipper Devices company ID; activity unverified")
     return match
@@ -889,7 +889,7 @@ def classify_ble(address, address_type, ad, adv_length=0, extras=True):
         result["name"] = parsed["name"]
     if extras:
         if parsed["separated"] and result.get("category") == "airtag":
-            result["owner"] = "away from owner"
+            result["owner"] = "separation advert"
         if parsed["groups"]:
             result["groups"] = parsed["groups"]
     return result

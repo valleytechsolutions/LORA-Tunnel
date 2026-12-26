@@ -67,7 +67,7 @@ def validate_app(data, version):
     require(version.encode() + b"\0" in data, "Missing application/version")
 
 
-def validate_partitions(data):
+def validate_partitions(data, expected=PARTITIONS):
     found = []
     for offset in range(0, min(len(data), 0xc00), 32):
         entry = data[offset:offset + 32]
@@ -76,7 +76,7 @@ def validate_partitions(data):
         magic, kind, subtype, start, size, label, flags = struct.unpack("<HBBII16sI", entry)
         require(magic == 0x50aa and flags == 0, "Invalid partition entry")
         found.append((kind, subtype, start, size, label.rstrip(b"\0").decode("ascii")))
-    require(found == PARTITIONS, "Cardputer requires the exact default_8MB partition table")
+    require(found == expected, "Unexpected factory partition table")
     marker = len(found) * 32
     require(data[marker:marker + 16] == b"\xeb\xeb" + b"\xff" * 14,
             "Missing partition-table MD5 marker")

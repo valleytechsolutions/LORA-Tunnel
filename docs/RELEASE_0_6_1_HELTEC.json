@@ -1,0 +1,24 @@
+{
+  "result": "scoped-release",
+  "version": "0.6.1",
+  "target": "heltec-v4-r8-tft-high-band",
+  "factory_sha256": "65bed6b111389313c5adacef9bb551e2a8e52e12491ac256127d213aa637115d",
+  "app_sha256": "8cefaa6053ea9037d64813516abf15a5dc4b78941ce9f06ab57dae59eb60cee8",
+  "publication_authorized": true,
+  "authorized_at": "2026-11-29",
+  "software_checks_passed": true,
+  "usb_application_verified": false,
+  "publication_basis": "owner-authorized-software-release",
+  "authorization_note": "The project owner requested publication of the 0.6.1 build on GitHub, the web installer and the project website.",
+  "candidate_reference": {
+    "target": "heltec-v4-r8-tft-high-band",
+    "version": "0.6.1",
+    "source_commit": "db27059eb0c152180d99e4a2712de4c2d3cb724e",
+    "usb_application_verified": false
+  },
+  "unverified_checks": [
+    "Physical installation of the exact release image",
+    "Battery indication and alert playback on this board",
+    "Over-the-air messaging on this board with the exact release image"
+  ]
+}

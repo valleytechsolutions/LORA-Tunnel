@@ -56,7 +56,7 @@ class Recon(Screen, ListMixin):
         if r.state == "running":
             return [("Space", "Stop"), ("Enter", "Details"), ("A", "All" if not self.show_all else "Flagged"),
                     ("S", self.SORTS[self.sort].title()), ("Esc", "Home")]
-        return [("Space", "Start"), ("C", "Categories"), ("Esc", "Home")]
+        return [("Space", "Start"), ("G", "Categories"), ("Esc", "Home")]
 
     def render(self, c, app):
         app.recon.unseen_alerts = 0
@@ -170,7 +170,7 @@ class Recon(Screen, ListMixin):
         elif key == "S" and r.state == "running":
             self.sort = (self.sort + 1) % len(self.SORTS)
             self.index = self.top = 0
-        elif key == "C" and r.state != "running":
+        elif key == "G" and r.state != "running":
             app.push(Categories())
         else:
             return super().handle(key, app)
@@ -188,7 +188,7 @@ class ReconDetail(Details):
         device = app.recon.devices.get(self.key)
         if device is not None and device.get("incident"):
             return [("↑↓", "Scroll"), ("Esc", "Back")]
-        return [("F", "Find it"), ("↑↓", "Scroll"), ("Esc", "Back")]
+        return [("G", "Find it"), ("↑↓", "Scroll"), ("Esc", "Back")]
 
     def rows(self, app):
         device = app.recon.devices.get(self.key)
@@ -274,7 +274,7 @@ class ReconDetail(Details):
 
     def handle(self, key, app):
         device = app.recon.devices.get(self.key)
-        if key == "F" and not (device and device.get("incident")):
+        if key == "G" and device and not device.get("incident"):
             app.push(Finder(*self.key))
             return True
         return super().handle(key, app)

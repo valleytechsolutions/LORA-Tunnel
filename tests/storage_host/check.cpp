@@ -79,6 +79,14 @@ void run(){
 }
 namespace board {
 constexpr int SD_CS=1,SD_SPI_HZ=1000000;
+constexpr int SD_CLK=2,SD_CMD=3,SD_D0=1;
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+constexpr const char* name="Wio";
+#elif defined(LORA_TUNNEL_CARDPUTER_ADV)
+constexpr const char* name="Cardputer";
+#else
+constexpr const char* name="Heltec";
+#endif
 #if defined(LORA_TUNNEL_CARDPUTER_ADV)
 constexpr bool LORA_SHARED_WITH_SD=true;
 #else
@@ -100,9 +108,14 @@ struct FakeSd {
   bool beginOK=true,directoryOK=true;int type=1;
   void end(){check(!fake::diagnosticsHeld,"unmount inside diagnostic lock");}
   bool begin(int,int,int,const char*,int){check(!fake::diagnosticsHeld,"mount inside diagnostic lock");return beginOK;}
+  bool setPins(int clk,int cmd,int d0){return clk==2 && cmd==3 && d0==1;}
+  bool begin(const char* path,bool oneBit,bool format,int frequency,int slots){
+    check(std::strcmp(path,"/sd")==0 && oneBit && !format && frequency==20000 && slots==SD_FILE_SLOTS,"SDMMC mount parameters");
+    return beginOK;
+  }
   int cardType(){return type;}
   bool mkdir(const char*){return directoryOK;}
-} SD;
+} storageCard;
 uint32_t millis(){return ++tick;}
 void xSemaphoreTake(int,int){check(!fake::busHeld,"recursive bus lock");fake::busHeld=true;}
 void xSemaphoreGive(int){check(fake::busHeld,"unlock without lock");fake::busHeld=false;}
@@ -110,7 +123,7 @@ void vTaskDelay(int){check(!fake::busHeld,"yield while holding SPI lock");++yiel
 std::atomic<bool> mounted{true},openSession{false};storage::CheckedFile sessionFile;
 uint32_t sequence=0,fileSession=0,bufferedRecords=0;char buffer[8192];size_t used=0;
 // LOGGER_IO_IMPLEMENTATION
-void reset(){fake::busHeld=true;sessionFile.close();fake::busHeld=false;fake::reset();fake::requireLock=true;mounted=true;openSession=false;used=bufferedRecords=0;counters.storage_errors=0;counters.log_drops=0;counters.flush_max_ms=0;yieldCalls=tick=0;failureDiagnostics=LoggerDiagnostics{};SD=FakeSd{};}
+void reset(){fake::busHeld=true;sessionFile.close();fake::busHeld=false;fake::reset();fake::requireLock=true;mounted=true;openSession=false;used=bufferedRecords=0;counters.storage_errors=0;counters.log_drops=0;counters.flush_max_ms=0;yieldCalls=tick=0;failureDiagnostics=LoggerDiagnostics{};storageCard=FakeSd{};}
 void diagnostic(LoggerFailureReason reason,Failure operation,int error,uint32_t failures=1){
  const auto value=loggerDiagnostics();check(value.failures==failures,"logger failure count");
  check(value.reason==uint32_t(reason)&&value.operation==uint32_t(operation)&&value.error==error,"numeric first logger failure matches exact operation and errno");
@@ -146,14 +159,14 @@ void run(){
  diagnostic(LoggerFailureReason::BatchWrite,Failure::Write,ENOSPC,2);
  diagnostic(LoggerFailureReason::BatchWrite,Failure::Write,ENOSPC,2);
  for(unsigned phase=0;phase<3;++phase){
-  reset();errno=EACCES;SD.beginOK=phase!=0;SD.type=phase==1?CARD_NONE:1;SD.directoryOK=phase!=2;
+  reset();errno=EACCES;storageCard.beginOK=phase!=0;storageCard.type=phase==1?CARD_NONE:1;storageCard.directoryOK=phase!=2;
   check(!mountStorage()&&counters.storage_errors==1,"mount-stage failure visible");
   const auto reason=phase==0?LoggerFailureReason::Mount:phase==1?LoggerFailureReason::MissingCard:LoggerFailureReason::SessionsDirectory;
-  diagnostic(reason,Failure::None,0); // stale libc errno is not evidence from Arduino SD APIs
-  SD=FakeSd{};check(mountStorage(),"successful remount restores storage");diagnostic(reason,Failure::None,0);
+  diagnostic(reason,Failure::None,0); // stale libc errno is not evidence from Arduino storageCard APIs
+  storageCard=FakeSd{};check(mountStorage(),"successful remount restores storage");diagnostic(reason,Failure::None,0);
  }
  reset();diagnostic(LoggerFailureReason::None,Failure::None,0,0);check(mountStorage(),"healthy mount");diagnostic(LoggerFailureReason::None,Failure::None,0,0);
- failureDiagnostics={UINT32_MAX,uint32_t(LoggerFailureReason::BatchWrite),uint32_t(Failure::Write),ENOSPC};SD.beginOK=false;
+ failureDiagnostics={UINT32_MAX,uint32_t(LoggerFailureReason::BatchWrite),uint32_t(Failure::Write),ENOSPC};storageCard.beginOK=false;
  check(!mountStorage(),"failure at saturated count");diagnostic(LoggerFailureReason::BatchWrite,Failure::Write,ENOSPC,UINT32_MAX);
  reset();fake::requireLock=false;
 }
@@ -175,4 +188,4 @@ void helperTests(){
  fake::reset();{CheckedFile first,second,third;check(first.open("/one",OpenMode::Truncate)&&second.open("/two",OpenMode::Truncate),"two VFS slots available");check(!third.open("/three",OpenMode::Truncate)&&fake::peak==2,"regular handle cap preserved");check(first.close()&&second.close(),"slots released");}
  fake::reset();nativeOpenCheck::run();
 }
-int main(){try{setOperationsForTest(&fake::operations);helperTests();tunnel::run();setOperationsForTest(nullptr);std::cout<<"Checked SD/helper and actual logger I/O: "<<checks<<" checks passed ("<<(board::LORA_SHARED_WITH_SD?"Cardputer":"Heltec")<<").\n";return 0;}catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}}
+int main(){try{setOperationsForTest(&fake::operations);helperTests();tunnel::run();setOperationsForTest(nullptr);std::cout<<"Checked SD/helper and actual logger I/O: "<<checks<<" checks passed ("<<board::name<<").\n";return 0;}catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}}

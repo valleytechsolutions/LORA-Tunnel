@@ -35,7 +35,7 @@ void messagingChecks(const char* output,ui::Model& m) {
   show(Page::Home);textKey('c',m);expect(page==Page::Messages&&messageState.screen==Screen::Mode,"Home C opens separate message protocol selection");capture(output,"messages-protocol",m);
   const auto before=sent.size();key(input::KeyCode::Select,m);
   expect(sent.size()==before+1&&sent.back().action==ui::Action::StartMessages&&sent.back().field==1,"Meshtastic requires explicit start and never switches capture mode");
-  m.messages.active=true;capture(output,"messages-menu",m);expect(!ui::allowsBackgroundUpload()&&!ui::allowsUploadJobPolling(),"messaging suppresses network upload scheduling");
+  m.messages.active=true;capture(output,"channel-chat",m);textKey('o',m);capture(output,"messages-menu",m);expect(!ui::allowsBackgroundUpload()&&!ui::allowsUploadJobPolling(),"messaging suppresses network upload scheduling");
   focus=4;const auto noTx=sent.size();key(input::KeyCode::Select,m);expect(messageState.screen==Screen::TxConfirm&&sent.size()==noTx,"TX cannot turn on from a single menu selection");capture(output,"messages-enable-tx",m);
   key(input::KeyCode::Select,m);expect(sent.size()==noTx&&!m.messages.tx_enabled,"TX confirmation defaults to Cancel");
   focus=4;key(input::KeyCode::Select,m);key(input::KeyCode::Down,m);key(input::KeyCode::Select,m);
@@ -65,16 +65,16 @@ void messagingChecks(const char* output,ui::Model& m) {
   messageState.screen=Screen::Settings;show(Page::Messages);focus=2;key(input::KeyCode::Select,m);expect(page==Page::Edit&&inputLength==0,"channel key editor starts blank");capture(output,"messages-key-blank",m);textKey('Q',m);const auto invalid=sent.size();key(input::KeyCode::Select,m);expect(sent.size()==invalid&&page==Page::Edit,"invalid hexadecimal key rejected");
   key(input::KeyCode::Backspace,m);for(unsigned i=0;i<32;++i)textKey('A',m);capture(output,"messages-key-masked",m);expect(!screenHas("AAAA"),"messaging key is masked in rendered commands");key(input::KeyCode::Select,m);expect(sent.back().action==ui::Action::SaveMessagingSetting&&sent.back().field==2&&sent.back().value.size()==32,"masked channel key emitted only on Save");
   messageState.screen=Screen::Settings;show(Page::Messages);capture(output,"messages-settings",m);focus=4;capture(output,"messages-settings-more",m);key(input::KeyCode::Select,m);textKey('8',m);const auto badHop=sent.size();key(input::KeyCode::Select,m);expect(sent.size()==badHop&&messageState.error[0],"hop8 rejected");key(input::KeyCode::Backspace,m);textKey('3',m);key(input::KeyCode::Select,m);expect(sent.back().field==4&&sent.back().value=="3","hop0..7 accepted");
-  for(Screen screen:{Screen::Mode,Screen::Menu,Screen::Inbox,Screen::Detail,Screen::Contacts,Screen::Contact,Screen::Trust,Screen::Settings,Screen::TxConfirm,Screen::Identity}) {
+  for(Screen screen:{Screen::Mode,Screen::Chat,Screen::Directs,Screen::Thread,Screen::Menu,Screen::Inbox,Screen::Detail,Screen::Contacts,Screen::Contact,Screen::Trust,Screen::Settings,Screen::TxConfirm,Screen::Identity}) {
     messageState.screen=screen;show(Page::Messages);const unsigned count=std::max(1U,ui::messages::count(messageState,m));
     for(unsigned i=0;i<count;++i) {focus=i;dirty=true;ui::tick(m);++assertions;}
   }
   messageState.screen=Screen::Identity;show(Page::Messages);capture(output,"messages-identity",m);
-  messageState.screen=Screen::Menu;show(Page::Messages);key(input::KeyCode::Back,m);expect(page==Page::Home&&sent.back().action==ui::Action::StopMessages,"leaving message mode explicitly stops radio and returns Home");
+  messageState.screen=Screen::Chat;show(Page::Messages);const auto beforeHide=sent.size();key(input::KeyCode::Back,m);expect(page==Page::Home&&sent.size()==beforeHide,"Back returns Home with chat still receiving");
   m.messages.active=false;show(Page::Home);textKey('c',m);focus=1;key(input::KeyCode::Select,m);expect(sent.back().action==ui::Action::StartMessages&&sent.back().field==2,"MeshCore protocol is independently selectable");
   m.messages.protocol=Protocol::MeshCore;m.messages.active=true;std::strcpy(m.messages.channel,"Public");capture(output,"messages-meshcore",m);
-  messageState.screen=Screen::Menu;m.messages.tx_enabled=false;focus=1;key(input::KeyCode::Select,m);textKey('Q',m);const auto off=sent.size();key(input::KeyCode::Select,m);expect(sent.size()==off&&page==Page::Edit&&messageState.error[0],"TX-off composer cannot emit a send action");key(input::KeyCode::Back,m);
-  messageState.screen=Screen::Menu;key(input::KeyCode::Back,m);m.messages={};m.running=true;textKey('c',m);key(input::KeyCode::Select,m);expect(messageState.screen==Screen::Mode&&sent.back().action==ui::Action::StartMessages,"running capture keeps protocol chooser visible for root's stop/save notice");key(input::KeyCode::Back,m);m.running=false;messageEditor=false;
+  messageState.screen=Screen::Menu;m.messages.tx_enabled=false;focus=1;const auto off=sent.size();key(input::KeyCode::Select,m);expect(sent.size()==off&&messageState.screen==Screen::TxConfirm,"Write offers TX confirmation before typing");focus=1;key(input::KeyCode::Select,m);expect(page==Page::Edit&&sent.back().action==ui::Action::ToggleMessageTx,"confirm opens composer without sending");textKey('Q',m);key(input::KeyCode::Select,m);expect(sent.size()==off+1&&page==Page::Edit&&messageState.error[0],"failed TX enable cannot emit a send action");key(input::KeyCode::Back,m);
+  messageState.screen=Screen::Chat;key(input::KeyCode::Back,m);m.messages={};m.running=true;textKey('c',m);key(input::KeyCode::Select,m);expect(messageState.screen==Screen::Mode&&sent.back().action==ui::Action::StopCapture,"running capture offers explicit stop/save before starting chat");key(input::KeyCode::Back,m);m.running=false;messageEditor=false;
 }
 }
 int main(int argc,char** argv) {
@@ -194,7 +194,7 @@ int main(int argc,char** argv) {
   expect(sent.back().action==ui::Action::SaveMeshtasticSlot && sent.back().field==14,"manual frequency slot saves explicitly");
   model.meshtastic_slot=14;const size_t slotCount=sent.size();key(input::KeyCode::Select,model);key(input::KeyCode::Right,model);key(input::KeyCode::Back,model);
   expect(page==Page::MeshSettings && focus==2 && sent.size()==slotCount && model.meshtastic_slot==14,"Escape cancels staged slot edit without saving");
-  focus=3;key(input::KeyCode::Select,model);expect(ui::mesh_settings::count(meshField,model)==2,"Cardputer filters incompatible US-SOCAL MeshCore profile");
+  focus=3;key(input::KeyCode::Select,model);expect(ui::mesh_settings::count(meshField,model)==3,"Cardputer filters incompatible US-SOCAL MeshCore profile and keeps US-SAC_FOOTHILLS");
   key(input::KeyCode::Down,model);capture(output,"mesh-meshcore",model);key(input::KeyCode::Select,model);
   expect(sent.back().action==ui::Action::SaveMeshCoreProfile && sent.back().value=="US-NARROW","regional MeshCore profile saves by name");
   focus=4;key(input::KeyCode::Select,model);for(int i=0;i<4;++i)key(input::KeyCode::Down,model);
@@ -249,6 +249,16 @@ int main(int argc,char** argv) {
   show(Page::Uploads);focus=6;hw::display().commands.clear();dirty=true;ui::tick(model);
   expect(screenHas("Cancel upload")&&screenHas("3/3"),"Cancel remains reachable on third Uploads page");
   key(input::KeyCode::Select,model);expect(sent.back().action==ui::Action::CancelUpload,"third-page cancel action preserved");
+  show(Page::Settings);focus=7;key(input::KeyCode::Select,model);
+  bool gaugeAtRight=false;
+  for(const auto& c:hw::display().commands)if(c.text=="~81%" && c.x>=WIDTH-40 && c.y<20)gaugeAtRight=true;
+  expect(gaugeAtRight,"ADV battery estimate in the upper-right corner");
+  expect(page==Page::AlertSounds && screenHas("Axon siren"),"keyboard opens siren preview");
+  for(unsigned id=0;id<tunnel::alerts::galleryCount;++id) {
+    focus=id;key(input::KeyCode::Select,model);
+    expect(sent.back().action==ui::Action::PreviewTone && sent.back().field==int(id),"keyboard plays every catalog sound");
+  }
+  key(input::KeyCode::Back,model);expect(page==Page::Settings,"sound gallery returns to Settings");
   messagingChecks(output,model);
   // Every page/focus and long valid model string must remain within 240 x 135.
   model.shutting_down=false;memset(model.notice,'N',sizeof(model.notice)-1);memset(model.upload_status,'U',sizeof(model.upload_status)-1);
@@ -268,5 +278,17 @@ int main(int argc,char** argv) {
   expect(ui::inputLatencyMaxMs()>=45,"input latency includes queued time before draw");
   expect(latencyCount==64,"latency sample storage stays bounded after many key events");
   expect(ui::inputLatencyP95Ms()<=ui::inputLatencyMaxMs(),"latency percentile bounded by maximum");
+  const auto waits=hw::display().dmaWaits;
+  ui::prepareForUpload();
+  expect(!pixels&&!buffered&&!canvas.framebuffer&&hw::display().dmaWaits>waits,"upload releases the idle canvas after pending DMA");
+  model.upload_busy=true;hw::display().commands.clear();ui::tick(model);
+  expect(!hw::display().commands.empty()&&!pixels,"direct rendering stays available during HTTPS");
+  model.upload_busy=false;hostLargestBlock=16000;ui::tick(model);
+  expect(!buffered&&!ui::acquireConfigScratch(16896),"fragmented heap leaves the display usable and denies a scratch lease");
+  hostLargestBlock=50000;ui::tick(model);
+  expect(buffered&&canvas.framebuffer==pixels&&!restoreAfterUpload,"canvas restored after the worker releases memory");
+  borrowed=ui::acquireConfigScratch(16896);
+  expect(borrowed!=nullptr,"settings can use the restored framebuffer");
+  ui::releaseConfigScratch(borrowed);
   std::cout<<"Cardputer UI: "<<assertions<<" checks passed; all draw bounds checked. Synthetic previews only.\n";
 }

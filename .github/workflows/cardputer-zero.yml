@@ -2,9 +2,9 @@ name: CardputerZero app
 
 on:
   push:
-    paths: ['cardputer-zero/**', 'lib/recon/**', 'lib/opendroneid/**', '.github/workflows/cardputer-zero.yml']
+    paths: ['cardputer-zero/**', 'include/alert_catalog.def', 'lib/recon/**', 'lib/opendroneid/**', '.github/workflows/cardputer-zero.yml']
   pull_request:
-    paths: ['cardputer-zero/**', 'lib/recon/**', 'lib/opendroneid/**', '.github/workflows/cardputer-zero.yml']
+    paths: ['cardputer-zero/**', 'include/alert_catalog.def', 'lib/recon/**', 'lib/opendroneid/**', '.github/workflows/cardputer-zero.yml']
   workflow_dispatch:
 
 permissions:

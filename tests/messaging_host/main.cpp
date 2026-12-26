@@ -20,6 +20,8 @@ static unsigned checks=0,failures=0;static const char* scenario="initial";
 #define CHECK(x) do{++checks;if(!(x)){++failures;std::fprintf(stderr,"FAIL %s:%d: %s\n",scenario,__LINE__,#x);}}while(0)
 #define REQUIRE(x) do{const bool required_result=bool(x);CHECK(required_result);if(!required_result){chat::end();return;}}while(0)
 RNGClass::RNGClass(){}RNGClass::~RNGClass(){}void RNGClass::rand(std::uint8_t*,std::size_t){std::abort();}RNGClass RNG;
+// The workspace contains function pointers. Both supported host ABIs have a fixed budget.
+constexpr std::size_t expectedWorkspaceBytes=sizeof(void*)==4 ? 3616U : 3656U;
 static std::map<std::string,std::vector<std::uint8_t>> blobs;
 static std::string failSave,invalidLoad;
 static bool failAllocation=false;
@@ -229,7 +231,7 @@ static mc::Frame groupRoute(const std::uint8_t* bytes,std::size_t length){
 }
 static void meshcoreDistinctGroupMessages(){
   scenario="MC same claimed name and timestamp are not a sender ID";reset();REQUIRE(start(Protocol::MeshCore));
-  CHECK(chat::workspaceBytes()==3464);const auto initialWrites=saveCalls;
+  CHECK(chat::workspaceBytes()==expectedWorkspaceBytes);const auto initialWrites=saveCalls;
   mc::Frame first,second;CHECK(mc::groupText(mc::publicGroupKey(),16,"LORA Tunnel","peer one",Epoch,0,mc::platformCrypto(),first));
   CHECK(mc::groupText(mc::publicGroupKey(),16,"LORA Tunnel","peer two",Epoch,0,mc::platformCrypto(),second));
   chat::receive(first.bytes,first.length,1000,Epoch);CHECK(view().history_count==1);
@@ -283,7 +285,7 @@ static void meshcoreGroupCacheRollover(){
   }
   CHECK(view().history_count==chat::HistoryCount);const auto received=chat::diagnostics().rx_text;
   auto routed=groupRoute(last.bytes,last.length);chat::receive(routed.bytes,routed.length,2000,Epoch);
-  CHECK(chat::diagnostics().rx_text==received);CHECK(saveCalls==writes);CHECK(chat::workspaceBytes()==3464);
+  CHECK(chat::diagnostics().rx_text==received);CHECK(saveCalls==writes);CHECK(chat::workspaceBytes()==expectedWorkspaceBytes);
   // Old entries can reappear after finite-cache eviction; this is duplicate
   // suppression, not authenticated or persistent anti-replay protection.
   chat::receive(first.bytes,first.length,3000,Epoch);CHECK(chat::diagnostics().rx_text==received+1);

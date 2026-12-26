@@ -13,7 +13,7 @@ from check_lora_hopping import extract
 
 def check():
     source = (ROOT / "src/scanners.cpp").read_text(encoding="utf-8")
-    actual = "#if !defined(LORA_TUNNEL_CARDPUTER_ADV)\n"
+    actual = "#if !defined(LORA_TUNNEL_CARDPUTER_ADV) && !defined(LORA_TUNNEL_WIO_L2_PRO)\n"
     actual += extract(source, "Module::RfSwitchMode_t frontendModes[]=") + ";\n#endif\n"
     actual += extract(source, "struct RadioBusLock {") + ";\n"
     for signature in ["void accountRadioListen()", "void stopRadioListen()", "int armRadioReceive()",
@@ -33,7 +33,8 @@ def check():
         environment = os.environ.copy()
         environment["PATH"] = str(Path(cxx).parent) + os.pathsep + environment.get("PATH", "")
         results = []
-        for target, defines in (("Heltec", []), ("Cardputer", ["-DLORA_TUNNEL_CARDPUTER_ADV"])):
+        for target, defines in (("Heltec", []), ("Cardputer", ["-DLORA_TUNNEL_CARDPUTER_ADV"]),
+                                ("Wio", ["-DLORA_TUNNEL_WIO_L2_PRO"])):
             binary = work / (target + (".exe" if os.name == "nt" else ""))
             command = [cxx, "-std=c++14", "-O1", "-Wall", "-Wextra", *defines,
                        "-I", str(ROOT / "include"), str(unit), "-o", str(binary)]

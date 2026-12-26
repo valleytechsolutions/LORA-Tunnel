@@ -1,0 +1,24 @@
+{
+  "result": "scoped-release",
+  "version": "0.6.1",
+  "target": "cardputer-adv-lora1262",
+  "factory_sha256": "78d90fb7e51dfa54770b6b319054965f2683c0bba747c6b4ddcf4341cfb5c48e",
+  "app_sha256": "1479dbefe656c19b9ce5dd897db1ff0a6874262c30196f243ae9a9eff5206ddf",
+  "publication_authorized": true,
+  "authorized_at": "2026-11-29",
+  "software_checks_passed": true,
+  "usb_application_verified": false,
+  "publication_basis": "owner-authorized-software-release",
+  "authorization_note": "The project owner requested publication of the 0.6.1 build on GitHub, the web installer and the project website.",
+  "candidate_reference": {
+    "target": "cardputer-adv-lora1262",
+    "version": "0.6.1",
+    "source_commit": "db27059eb0c152180d99e4a2712de4c2d3cb724e",
+    "usb_application_verified": false
+  },
+  "unverified_checks": [
+    "Physical installation of the exact release image",
+    "Battery indication and alert playback on this board",
+    "Over-the-air messaging on this board with the exact release image"
+  ]
+}

@@ -269,6 +269,8 @@ class Engine:
             raise mesh_tx.SendError("No key for channel %s" % channel)
         key = channels[channel]
         profile = self.tx_profile(protocol)
+        if not profile.in_nominal_band():
+            raise mesh_tx.SendError("Receive-only profile outside the cap's transmit band")
         number, name, short = self.identity()
         hop_limit = self.cfg.get("hop_limit", 3)
         frames = []

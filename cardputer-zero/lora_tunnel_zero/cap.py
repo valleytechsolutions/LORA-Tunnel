@@ -251,8 +251,11 @@ class CapRadio:
         payload = bytes(payload)
         if not 1 <= len(payload) <= 255:
             raise RadioError("Frame must be 1 to 255 bytes")
-        if profile is not None and profile != self.profile:
-            self._tune(validate_profile(profile))
+        target = self.profile if profile is None else validate_profile(profile)
+        if not target.in_nominal_band():
+            raise RadioError("Receive-only profile outside the cap's transmit band")
+        if target != self.profile:
+            self._tune(target)
         p = self.profile
         power = max(-9, min(MAX_TX_DBM, int(power_dbm)))
         started = time.monotonic()

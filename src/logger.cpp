@@ -7,7 +7,7 @@
 #include "ble_ad_summary.h"
 #include "resource_memory.h"
 #include "checked_sd_file.h"
-#include <SD.h>
+#include "storage_card.h"
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
 #include <cmath>
@@ -352,12 +352,17 @@ void task(void*) {
 }
 bool mountStorage() {
   // Call only before tasks start, or while stopped and loggerIdle().
-  SD.end();
-  const bool ok=SD.begin(board::SD_CS,hw::peripheralSpi(),board::SD_SPI_HZ,"/sd",SD_FILE_SLOTS);
+  storageCard.end();
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+  const bool ok=storageCard.setPins(board::SD_CLK,board::SD_CMD,board::SD_D0) &&
+      storageCard.begin("/sd",true,false,20000,SD_FILE_SLOTS);
+#else
+  const bool ok=storageCard.begin(board::SD_CS,hw::peripheralSpi(),board::SD_SPI_HZ,"/sd",SD_FILE_SLOTS);
+#endif
   mounted=false;
   if(!ok)noteFailure(LoggerFailureReason::Mount);
-  else if(SD.cardType()==CARD_NONE)noteFailure(LoggerFailureReason::MissingCard);
-  else if(!SD.mkdir("/sessions"))noteFailure(LoggerFailureReason::SessionsDirectory);
+  else if(storageCard.cardType()==CARD_NONE)noteFailure(LoggerFailureReason::MissingCard);
+  else if(!storageCard.mkdir("/sessions"))noteFailure(LoggerFailureReason::SessionsDirectory);
   else mounted=true;
   if (!mounted) ++counters.storage_errors;
   return mounted;
@@ -428,7 +433,7 @@ bool loggerMaintenanceQuiescent() {
 }
 bool unmountStorageForSleep() {
   if(!loggerIdle()) return false;
-  SD.end(); mounted=false;
+  storageCard.end(); mounted=false;
   return true;
 }
 }

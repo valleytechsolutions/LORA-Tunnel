@@ -61,7 +61,8 @@ The imported vendor data contains 201 public-fact rows with per-row evidence and
 | --- | --- | --- |
 | pioarduino platform | 55.03.312-1 | [Platform build scripts](https://github.com/pioarduino/platform-espressif32/tree/55.03.312-1), Apache-2.0 base |
 | Arduino-ESP32 | 3.3.12 | [Espressif core](https://github.com/espressif/arduino-esp32/tree/3.3.12), LGPL-2.1-or-later core with component-specific exceptions/notices; ESP-IDF dependencies have their own licenses |
-| LovyanGFX | 1.2.24 | [Library](https://github.com/lovyan03/LovyanGFX/tree/1.2.24), BSD-2-Clause project plus bundled component notices in license.txt |
+| LovyanGFX (Wio Tracker L2 Pro) | 1.3.0 | [Library and bundled component notices](https://github.com/lovyan03/LovyanGFX/tree/1.3.0). Supplies the NV3031B QSPI panel driver. |
+| LovyanGFX (Heltec) | 1.2.24 | [Library](https://github.com/lovyan03/LovyanGFX/tree/1.2.24), BSD-2-Clause project plus bundled component notices in license.txt |
 | NimBLE-Arduino | 2.5.2 | [Library](https://github.com/h2zero/NimBLE-Arduino/tree/2.5.2), Apache-2.0; bundled NimBLE/tinycrypt notices retained |
 | RadioLib | 7.8.1 | [Library](https://github.com/jgromes/RadioLib/tree/7.8.1), MIT |
 | TinyGPSPlus | 1.1.0 package | [Library](https://github.com/mikalhart/TinyGPSPlus), LGPL-2.1-or-later per source headers |
@@ -83,4 +84,4 @@ The installer bundle also contains independently licensed runtime dependencies a
 
 WiGLE, WDGWars/Heimdall and uploader-related ESP32Marauder research revisions and their licenses are documented in [EXPORTS.md](EXPORTS.md). The Recon import and its inherited detector attribution are documented separately above.
 
-Current branding uses the green radio-only LORA Tunnel asset and the separately supplied VTS header mark documented in [IMAGEGEN.md](../assets/IMAGEGEN.md). The VTS image is embedded unchanged with a light backing for contrast. BWM is not used by the current splash or source package; earlier branding/reference files remain local historical material. Artwork provenance is separate from software licensing, and upstream software references do not grant upstream logo or trademark rights. Imported software retains its stated licenses and notices alongside the root MIT license for original LORA Tunnel code.
+The handheld splash uses the green LORA Tunnel radio. The website also carries the supplied VTS artwork documented in [IMAGEGEN.md](../assets/IMAGEGEN.md). Dragon Detector supplies the 26 default alert tones under the [MIT license](../lib/recon/LICENSE-DragonDetector). BWM is not used by the current splash or source package; earlier branding/reference files remain local historical material. Artwork provenance is separate from software licensing, and upstream software references do not grant upstream logo or trademark rights. Imported software retains its stated licenses and notices alongside the root MIT license for original LORA Tunnel code.

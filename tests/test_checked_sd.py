@@ -12,6 +12,7 @@ class CheckedStorageTests(unittest.TestCase):
                                 check=True, capture_output=True, text=True)
         self.assertIn("checks passed (Cardputer)", result.stdout)
         self.assertIn("checks passed (Heltec)", result.stdout)
+        self.assertIn("checks passed (Wio)", result.stdout)
 
 
 if __name__ == "__main__":

@@ -4,17 +4,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const code = fs.readFileSync(require('node:path').join(__dirname, '../web/app.js'), 'utf8');
-const heltec = {channel:'stable',version:'0.6.0',target:'heltec-v4-r8-tft-high-band',name:'Heltec',
+const heltec = {channel:'stable',version:'0.6.1',target:'heltec-v4-r8-tft-high-band',name:'Heltec',
   flash_bytes:16777216,psram_bytes:8388608,factory_sha256:'a'.repeat(64),factory_file:'heltec.bin',
   source_file:'heltec-source.zip',sd_file:'heltec-sd.zip',public_enabled:true,
   manifest:'firmware/heltec-v4-r8-tft-high-band/manifest.json',guide:'targets/heltec-v4-r8-tft-high-band/guides/USER_GUIDE.html',
-  relink_url:'https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/v0.6.0/relink.zip'};
-const card = {...heltec,version:'0.6.0',target:'cardputer-adv-lora1262',name:'Cardputer',
+  relink_url:'https://github.com/valleytechsolutions/LORA-Tunnel/releases/download/v0.6.1/relink.zip'};
+const card = {...heltec,version:'0.6.1',target:'cardputer-adv-lora1262',name:'Cardputer',
   flash_bytes:8388608,psram_bytes:0,factory_file:'card.bin',app_file:'card-app.bin',app_sha256:'b'.repeat(64),
   public_enabled:false,manifest:'firmware/cardputer-adv-lora1262/manifest.json',guide:'targets/cardputer-adv-lora1262/guides/CARDPUTER_ADV.html'};
+const wio = {...heltec, version:"0.6.1", target:"wio-tracker-l2-pro", name:"Wio Tracker L2 Pro",
+  factory_file:"wio.bin", app_file:"wio-app.bin", app_sha256:"c".repeat(64),
+  manifest:"firmware/wio-tracker-l2-pro/manifest.json", guide:"targets/wio-tracker-l2-pro/guides/WIO_TRACKER_L2_PRO.html"};
 const manifest = r => ({version:r.version,builds:[{chipFamily:'ESP32-S3',parts:[{offset:0,path:'../../downloads/'+r.factory_file}]}]});
 const settle = () => new Promise(resolve=>setImmediate(resolve));
-async function run({targets=[heltec,card],local=false,host='example.test',search='',alter=x=>x,httpOK=true}={}) {
+async function run({targets=[heltec,card,wio],local=false,host='example.test',search='',alter=x=>x,httpOK=true}={}) {
   const controls = {};
   const ids = ['target-select','confirm-target','installer','install-status','download-factory','download-app','target-name',
     'target-version','target-memory','confirm-label','target-guide','download-source','download-sd','factory-sha',
@@ -32,30 +35,35 @@ async function run({targets=[heltec,card],local=false,host='example.test',search
 }
 test('Heltec requires confirmation and selects the current release',async()=>{
   const c=await run();assert.equal(c['confirm-target'].checked,false);assert.equal(c.installer.hidden,true);
-  c.confirm();assert.equal(c.installer.hidden,false);assert.equal(c['target-version'].textContent,'0.6.0');
+  c.confirm();assert.equal(c.installer.hidden,false);assert.equal(c['target-version'].textContent,'0.6.1');
 });
-test('old beta metadata cannot enable the current installer',async()=>{
-  for(const change of [{channel:'beta'},{version:'0.3.0-beta.1'}]) {
-    const c=await run({targets:[{...heltec,...change},card]});c.confirm();
+test('stale release metadata cannot enable the current installer',async()=>{
+  for(const change of [{channel:'beta'},{version:'0.6.0'},{version:'0.3.0-beta.1'}]) {
+    const c=await run({targets:[{...heltec,...change},card,wio]});c.confirm();
     assert.equal(c.installer.hidden,true);
   }
 });
 
 test('Heltec Launcher download is checked and shown when available',async()=>{
   const target={...heltec,app_file:'heltec-app.bin',app_sha256:'b'.repeat(64)};
-  const c=await run({targets:[target,card]});c.confirm();
+  const c=await run({targets:[target,card,wio]});c.confirm();
   assert.equal(c.installer.hidden,false);assert.equal(c['download-app'].hidden,false);
   assert.equal(c['download-app'].href,'downloads/heltec-app.bin');
   for(const change of [{app_file:'../wrong.bin'},{app_sha256:'invalid'}]) {
-    const rejected=await run({targets:[{...target,...change},card]});rejected.confirm();
+    const rejected=await run({targets:[{...target,...change},card,wio]});rejected.confirm();
     assert.equal(rejected.installer.hidden,true);assert.equal(rejected['download-app'].hidden,true);
   }
 });
 test('board change resets confirmation and installs the selected manifest',async()=>{
-  const c=await run({targets:[heltec,{...card,public_enabled:true}]});c.confirm();
+  const c=await run({targets:[heltec,{...card,public_enabled:true},wio]});c.confirm();
   await c.choose(card.target);assert.equal(c['confirm-target'].checked,false);assert.equal(c.installer.hidden,true);
   c.confirm();assert.equal(c.installer.hidden,false);assert.equal(c['install-button'].manifest,card.manifest);
   assert.equal(c['download-app'].href,'downloads/card-app.bin');
+});
+test('Wio selects its own factory manifest, app and setup guide',async()=>{
+  const c=await run();await c.choose(wio.target);c.confirm();
+  assert.equal(c.installer.hidden,false);assert.equal(c['install-button'].manifest,wio.manifest);
+  assert.equal(c['download-app'].href,'downloads/wio-app.bin');assert.equal(c['target-guide'].href,wio.guide);
 });
 test('pending Cardputer stays unavailable on public hosts even with preview query',async()=>{
   const c=await run({local:true,search:'?acceptance=1'});await c.choose(card.target);c.confirm();
@@ -75,7 +83,7 @@ test('wrong board memory, chip, version, offset and file cannot enable installer
     m=>({...m,builds:[{chipFamily:'ESP32-S3',parts:[{offset:0,path:'../../downloads/card.bin'}]}]})]){
     const c=await run({alter:change});c.confirm();assert.equal(c.installer.hidden,true);
   }
-  const c=await run({targets:[{...heltec,flash_bytes:8388608},card]});c.confirm();assert.equal(c.installer.hidden,true);
+  const c=await run({targets:[{...heltec,flash_bytes:8388608},card,wio]});c.confirm();assert.equal(c.installer.hidden,true);
 });
 test('failed fetch or duplicate/unknown targets fail closed',async()=>{
   for(const config of [{httpOK:false},{targets:[heltec,heltec]},{targets:[heltec,{...card,target:'unknown'}]}]){

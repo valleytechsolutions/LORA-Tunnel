@@ -41,7 +41,8 @@ def check():
         environment = os.environ.copy()
         environment["PATH"] = str(Path(cxx).parent) + os.pathsep + environment.get("PATH", "")
         results = []
-        for target, defines in (("Heltec", []), ("Cardputer", ["-DLORA_TUNNEL_CARDPUTER_ADV"])):
+        for target, defines in (("Heltec", []), ("Cardputer", ["-DLORA_TUNNEL_CARDPUTER_ADV"]),
+                                ("Wio", ["-DLORA_TUNNEL_WIO_L2_PRO"])):
             binary = work / (target + (".exe" if os.name == "nt" else ""))
             args = [cxx, "-std=c++14", "-O1", "-Wall", "-Wextra", *defines, "-I", str(ROOT / "tests/capture_host"),
                     "-I", str(ROOT / "include"), "-I", str(ROOT / "lib/recon/src"), str(unit), "-o", str(binary)]

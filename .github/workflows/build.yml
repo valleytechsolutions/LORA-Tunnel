@@ -45,6 +45,10 @@ jobs:
         run: python tools/check_logger_capacity.py
       - name: Compile the exact V4-R8 Expansion V2 target
         run: python -m platformio run -e heltec-v4-r8-tft
+      - name: Wio landscape messaging controls and display bounds
+        run: python tools/check_heltec_mesh_ui.py --wio --output build-output/wio-ui
+      - name: Compile Seeed Studio Wio Tracker L2 Pro
+        run: python -m platformio run -e wio-tracker-l2-pro
       - name: Compile Cardputer ADV with Cap LoRa-1262
         run: python -m platformio run -e cardputer-adv-lora1262
       - name: Fetch pinned portable Mbed TLS for messaging host tests

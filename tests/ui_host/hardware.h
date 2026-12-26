@@ -12,11 +12,12 @@ namespace textdatum_t { constexpr int top_left=0,middle_center=1; }
 struct Command { std::string kind,text; int x=0,y=0,w=0,h=0,r=0,color=0,scale=1; };
 class LovyanGFX {
 public:
-  int width=240;
-#if defined(LORA_TUNNEL_CARDPUTER_ADV)
-  int height=135;
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+  int width=320, height=240;
+#elif defined(LORA_TUNNEL_CARDPUTER_ADV)
+  int width=240, height=135;
 #else
-  int height=320;
+  int width=240, height=320;
 #endif
   int scale=1,ink=65535,datum=textdatum_t::top_left;
   uint8_t* framebuffer=nullptr;
@@ -48,6 +49,7 @@ class LGFX_Sprite:public LovyanGFX {
 public:
   void setColorDepth(int) {}
   void setPsram(bool) {}
+  void deleteSprite() {framebuffer=nullptr;commands.clear();}
   void setBuffer(void* buffer,int w,int h,int) {framebuffer=static_cast<uint8_t*>(buffer);width=w;height=h;}
   void* createSprite(int w,int h) {width=w;height=h;return this;}
   void pushSprite(LovyanGFX* target,int x,int y) {
@@ -63,4 +65,14 @@ static uint16_t hostTouchX=0,hostTouchY=0;
 inline TouchState readTouch(uint16_t& x,uint16_t& y){x=hostTouchX;y=hostTouchY;return hostTouchState;}
 inline bool touch(uint16_t& x,uint16_t& y){return readTouch(x,y)==TouchState::Pressed;}
 inline lgfx::LGFX_Device& display() {static lgfx::LGFX_Device screen;return screen;}
+static uint16_t hostToneHz=0;
+static uint8_t hostVolume=75;
+inline void alertTone(uint16_t hz,uint16_t){hostToneHz=hz;}
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+inline bool alertVolumeAdjustable(){return true;}
+#else
+inline bool alertVolumeAdjustable(){return false;}
+#endif
+inline uint8_t alertVolume(){return hostVolume;}
+inline void setAlertVolume(uint8_t percent){hostVolume=percent;}
 }

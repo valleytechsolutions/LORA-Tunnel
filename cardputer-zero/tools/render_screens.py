@@ -44,7 +44,7 @@ def main():
     display = PNGDisplay(out / "_frame.png")
 
     class QuietSound:
-        def play(self):
+        def play(self, cue, preview=False):
             return False
     recon_engine = Recon(cfg, gps, wifi=DemoWifi(), ble=DemoBle(), sound=QuietSound())
     app = App(display, ScriptedInput(), engine, cfg, config_path=work / "config.json",

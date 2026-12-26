@@ -45,6 +45,16 @@ class ProfileTests(unittest.TestCase):
         plan = profiles.scan_plan({"region": "US", "mode": "survey"})
         self.assertTrue(all(p.selectable() for p in plan))
         self.assertNotIn("meshtastic-US-SHORT_TURBO", [p.id for p in plan])  # 926.75 MHz
+        # Brazil's MeshCore public channel at 923.125 MHz is within the cap's reach.
+        br = next(p for p in profiles.meshcore_profiles("BR_902") if p.id == "meshcore-BR_902-DEFAULT")
+        self.assertEqual(br.frequency_hz, 923125000)
+        self.assertTrue(br.selectable())
+        self.assertFalse(br.in_nominal_band())
+        self.assertEqual(profiles.scan_plan({"region": "BR_902", "mode": "meshcore"}), [br])
+        for name in ("ANZ-SA_WA", "ANZ-QLD"):
+            self.assertFalse(profiles.meshcore("ANZ", name).in_nominal_band())
+        self.assertFalse(profiles.meshtastic("JP", "SHORT_SLOW").selectable())
+        self.assertFalse(profiles.fits_hardware(923062500, 125000))
 
     def test_survey_drops_cr_only_duplicates(self):
         plan = profiles.scan_plan({"region": "EU_868", "mode": "survey"})
@@ -71,6 +81,14 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.path = self.dir / "config.json"
+
+    def test_czech_narrow_config_alias_selects_the_existing_profile(self):
+        for name in ("EU_868-CZ_NARROW", "EU_868-CZECH"):
+            config.save(dict(config.DEFAULTS, region="EU_868", mode="meshcore", meshcore_profile=name), self.path)
+            profile, = profiles.scan_plan(config.load(self.path))
+            self.assertEqual(profile.id, "meshcore-EU_868-CZECH")
+            self.assertEqual((profile.frequency_hz, profile.bandwidth_hz, profile.spreading_factor,
+                              profile.coding_rate), (869432000, 62500, 7, 5))
 
     def test_defaults_and_roundtrip_with_private_mode(self):
         self.assertEqual(config.load(self.path)["region"], "")

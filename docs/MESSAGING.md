@@ -1,14 +1,31 @@
 # Meshtastic and MeshCore messaging
 
-**LORA Tunnel 0.6.0** provides channel and private messaging for Heltec V4-R8 / Expansion V2 and Cardputer ADV + U214. The owner accepted the functionality and authorized publication; the [release record](RELEASE_0_6_0.md) separately describes software checks, observed hardware results and tests that remain independently unverified. Host tests and synthetic previews do not establish on-air interoperability, RF output power, battery behavior or delivery reliability.
+**Wio Tracker L2 Pro** uses the same messaging engine and touchscreen keyboard. WAKE moves focus, U/B selects, and holding U/B goes back. [Wio setup and validation](WIO_TRACKER_L2_PRO.md)
 
-Messages is a separate operating mode. Stop Wardriver or Recon, wait for its session to finish saving, then open **Home → Messages** and select **Meshtastic** or **MeshCore**. On Cardputer, **C** on Home opens Messages. The one SX1262 radio listens to one protocol/profile at a time. Combined wardriving remains a receive-only alternating scan mode; it does not provide simultaneous messaging or simultaneous reception of both networks. Wi-Fi/BLE wardriving is stopped while Messages owns the radio.
+**LORA Tunnel 0.6.1** provides channel and private messaging on Heltec V4-R8 / Expansion Kit V2, Cardputer ADV + U214 and Wio Tracker L2 Pro. See the [release notes](RELEASE_0_6_1.md) for board-specific testing.
+
+## Open a chat on 0.6.1
+
+Open **Home → Messages** or **Wardriver → LoRa → Open Messages**. On Cardputer, press **C** from Home or the LoRa tab. If capture is running, choose **Stop + save capture**, wait for the channel choices, then select one.
+
+| Choice | Channel and radio |
+| --- | --- |
+| Meshtastic / LongFast public | Standard LongFast public channel and key on the region's automatic LongFast slot. In the US this is 906.875 MHz, 250 kHz, SF11, CR 4/5. |
+| Meshtastic / LongTurbo public | Standard LongTurbo public channel and key on the region's automatic LongTurbo slot. In the US this is 908.750 MHz, 500 kHz, SF11, CR 4/8. A region needs enough bandwidth for this preset. |
+| Meshtastic / saved channel | Uses the saved preset, channel, key and slot. |
+| MeshCore / saved channel | Uses the saved MeshCore profile and group key. The default US profile is US-NARROW at 910.525 MHz, 62.5 kHz, SF7, CR 4/5. The default group is Public. |
+
+The public shortcuts last for the current chat session. One SX1262 listens to the selected network and preset while Messages is open. Match the second radio to the same profile and channel.
+
+Channel messages appear on the chat screen as they arrive. Choose **Write** to compose. The first write asks permission to transmit before opening the keyboard. **Send once** or **Enter** queues the text. Tap a message to read it in full and reply. **DMs** shows one conversation per peer. Open a conversation and choose **Reply** or choose **New DM** to find a contact. The firmware checks the peer's current verified key before sending a private reply. On Cardputer the shortcuts are **W** to write or reply, **D** for DMs or channel, and **O** for options.
+
+Return Home to keep the radio listening. **Wardriver → LoRa** then previews the latest channel message. During a drive the same area previews the latest decoded channel text from capture. **Stop chat** releases the radio for capture. **Options → Change protocol** or **Stop messages / Home** ends the current session and clears its in-memory history. Options also contains messaging settings, identity, key review and transmit controls.
 
 ## Controls and configuration
 
-Both displays provide Inbox, Write to channel, Contacts, Messaging settings, Enable transmission, Announce my identity, My identity / radio, Change protocol, and Stop messages / Home. Heltec uses touch or KEY/USER navigation and its touchscreen keyboard. Cardputer uses directional/Fn-arrow navigation, Enter, Escape, and physical text entry with modifiers and Backspace. Compose and message details wrap up to 120 printable ASCII text bytes. Escape/Cancel wipes an unsent draft. Leaving the Messages menu for Home stops messaging; it does not automatically restart capture.
+The 0.6.0 Heltec and Cardputer releases use **Messages → Inbox / sent messages**, **Write to channel** and **Contacts**. Enable transmission in that menu before composing. Their Back control in the Messages menu stops the radio. Heltec and Wio use touch, and Cardputer uses its keyboard. All support 120 printable ASCII bytes per message.
 
-Match the peer radio's region, modulation preset and frequency slot in **Settings → Mesh radio / decode settings** before opening Messages. A channel name/key and a radio preset are different settings. **My identity / radio** shows the current channel, radio profile and local public identity; none of these screens expose private identity seeds.
+Match the peer radio's region, modulation preset and frequency slot in **Settings â†’ Mesh radio / decode settings** before opening Messages. A channel name/key and a radio preset are different settings. **My identity / radio** shows the current channel, radio profile and local public identity; none of these screens expose private identity seeds.
 
 The `messaging` object in `/lora-tunnel/config.json` contains:
 
@@ -24,15 +41,15 @@ The `messaging` object in `/lora-tunnel/config.json` contains:
 
 | Setting | Accepted value and meaning |
 | --- | --- |
-| `name` | 1–31 printable ASCII bytes without a colon. Display names are not authenticated identities. |
+| `name` | 1â€“31 printable ASCII bytes without a colon. Display names are not authenticated identities. |
 | `meshtastic_channel` | Up to 39 printable ASCII bytes, case-sensitive. Blank is AUTO: the selected preset's default channel name. |
 | `meshtastic_key_hex` | Blank selects the published Meshtastic default channel key. A custom key is exactly 32 or 64 hexadecimal digits. Blank does **not** select plaintext. |
 | `meshcore_key_hex` | Blank selects the published MeshCore Public group key. A custom key is exactly 32 or 64 hexadecimal digits. |
-| `hop_limit` | Integer 0–7 for Meshtastic. It does not change MeshCore routing. |
+| `hop_limit` | Integer 0â€“7 for Meshtastic. It does not change MeshCore routing. |
 
 These are independent from the receive-only decoder's `lora.meshtastic_keys` and `lora.meshcore_keys` lists, and from home Wi-Fi/upload credentials. Key editors always start blank, mask typed values, and explain that saving blank restores the public default. Saved custom channel keys are plaintext on the private SD card. Public source/starter packaging rejects any nonempty messaging key, including an explicitly expanded public key; leave both example fields blank.
 
-TX permission is runtime-only and starts **OFF** for each messaging session and boot. Enable it through the separate confirmation screen before sending or announcing. Config files cannot authorize TX: imported `enabled` and `tx_enabled` fields are ignored by the firmware, and the public schema rejects true values. Switching protocol or leaving Messages clears transmit permission. With TX disabled the firmware does not send announcements, messages, retries or receipt replies.
+TX permission is runtime-only and starts **OFF** for each messaging session and boot. Enable it through the separate confirmation screen before sending or announcing. Config files cannot authorize TX: imported `enabled` and `tx_enabled` fields are ignored by the firmware, and the public schema rejects true values. Switching protocol or stopping Messages clears transmit permission. With TX disabled the firmware does not send announcements, messages, retries or receipt replies.
 
 ## Contacts, trust and delivery
 
@@ -42,7 +59,7 @@ Local Meshtastic/MeshCore identity material and contact/trust records use the ap
 
 MeshCore group duplicates use the complete validated packet content in a 16-entry RAM cache. Different messages from radios sharing a display name or timestamp remain distinct. Repeater copies and echoes of successful local group transmissions are suppressed while their cache entries remain. This is bounded duplicate filtering, not authenticated or persistent replay protection.
 
-The inbox is a bounded **six-record RAM history**, not a permanent message archive. Leaving Messages wipes its history and pending message state. A pending private message can occupy the single outgoing slot until receipt, timeout or cancellation; the firmware makes at most three attempts. The status text distinguishes:
+The inbox is a bounded **six-record RAM history**, not a permanent message archive. Stopping Messages wipes its history and pending message state. A pending private message can occupy the single outgoing slot until receipt, timeout or cancellation; the firmware makes at most three attempts. The status text distinguishes:
 
 | Status | Meaning |
 | --- | --- |
@@ -58,11 +75,11 @@ MeshCore sends and identity announcements require a fresh GNSS UTC time. The fir
 
 ## Troubleshooting and stock-peer compatibility
 
-- **Still listening:** enable transmission and accept its separate confirmation before composing or announcing. `Listening; TX is off` means receive-only. A queued send should progress through Queued/Sending to Sent or an explicit failure; Sent alone does not establish peer reception. Leaving Messages or changing protocol resets TX to OFF.
+- **Still listening:** enable transmission and accept its separate confirmation before composing or announcing. `Listening; TX is off` means receive-only. A queued send should progress through Queued/Sending to Sent or an explicit failure; Sent alone does not establish peer reception. Stopping Messages or changing protocol resets TX to OFF.
 - **Match channel and modem separately:** US LongTurbo with AUTO slot and the default channel uses **908.750 MHz, 500 kHz, SF11, CR4/8**, slot **14**. Its resolved primary channel name is `LongTurbo`; with the default public PSK its wire channel hash is **`0x76`**. An explicit `LongFast` name produces hash **`0x08`**, even if the modem preset says LongTurbo. A stock blank primary name resolves to the selected preset, while a retained custom name/manual slot can change the frequency. Compare actual frequency, preset, channel name and key on both peers. [Official channel-name/hash rules](https://github.com/meshtastic/firmware/blob/6d41e279f1f51bd59f687b9d441c1bf47b1594fc/src/mesh/Channels.cpp#L27), [supported profile table](COMBINED_MESH.md#receive-profiles).
 - **Text arrives but Contacts is empty:** channel text does not carry a Meshtastic public identity key. Contacts require a NodeInfo with a 32-byte public key, or a verified MeshCore chat-node advert. Announce requests NodeInfo replies, but stock Meshtastic suppresses recent/repeated replies and replies under high channel utilization; licensed/ham mode omits the public key. Have the peer explicitly announce its identity, rather than repeatedly sending channel text. [Official NodeInfo reply and key rules](https://github.com/meshtastic/firmware/blob/6d41e279f1f51bd59f687b9d441c1bf47b1594fc/src/modules/NodeInfoModule.cpp#L127).
-- **Compare the public key before trusting:** Meshtastic exposes Public Key under Android Settings → Security, or Apple Settings → Radio Configuration → Security. If shown as Base64, decode that public value to 32 bytes and compare its 64 hexadecimal digits with the contact fingerprint; Base64 characters and hex digits cannot be compared directly. Do not use the adjacent Private Key or export the entire configuration. MeshCore contact-share codes carry a 64-digit hexadecimal public key. [Meshtastic security settings](https://meshtastic.org/docs/configuration/radio/security/), [MeshCore contact-code format](https://docs.meshcore.io/qr_codes/#add-contact).
-- **Meshtastic 2.8.2+ signature policy:** 0.6.0 sends unsigned channel text and NodeInfo. A stock peer using `STRICT` rejects those packets; `COMPATIBLE` accepts unsigned traffic, while `BALANCED` applies additional restrictions to unsigned identity changes from known signers. The firmware can parse the peer's signature field but does not verify XEdDSA signatures, so channel text and advertised names remain unverified. Private CCM authentication and receipt-proof checking are separate. Record the peer firmware/policy when testing instead of treating policy rejection as an RF failure. [Official signature-policy behavior](https://meshtastic.org/docs/configuration/radio/security/#packet-signature-policy).
+- **Compare the public key before trusting:** Meshtastic exposes Public Key under Android Settings â†’ Security, or Apple Settings â†’ Radio Configuration â†’ Security. If shown as Base64, decode that public value to 32 bytes and compare its 64 hexadecimal digits with the contact fingerprint; Base64 characters and hex digits cannot be compared directly. Do not use the adjacent Private Key or export the entire configuration. MeshCore contact-share codes carry a 64-digit hexadecimal public key. [Meshtastic security settings](https://meshtastic.org/docs/configuration/radio/security/), [MeshCore contact-code format](https://docs.meshcore.io/qr_codes/#add-contact).
+- **Meshtastic 2.8.2+ signature policy:** 0.6.1 sends unsigned channel text and NodeInfo. A stock peer using `STRICT` rejects those packets; `COMPATIBLE` accepts unsigned traffic, while `BALANCED` applies additional restrictions to unsigned identity changes from known signers. The firmware can parse the peer's signature field but does not verify XEdDSA signatures, so channel text and advertised names remain unverified. Private CCM authentication and receipt-proof checking are separate. Record the peer firmware/policy when testing instead of treating policy rejection as an RF failure. [Official signature-policy behavior](https://meshtastic.org/docs/configuration/radio/security/#packet-signature-policy).
 
 The `LT CHAT_ACTION` and `LT CHAT_ENGINE` serial diagnostics contain numeric action/state counters only, with no message contents, peer identifiers, channel keys or private identity keys. The action counters cover the entire UI queue. Engine counters survive leaving Messages and reset at boot: `starts` counts allocated sessions, including blocked identities; `tx_enabled` counts successful enable calls, including restores; `rx_nodes` counts identity frames rather than unique contacts; `rx_receipts` includes matched unverified receipts and routing errors; and `tx_ok` counts locally completed frames, including replies and retries. They help trace input and radio state but do not establish recipient delivery. Inbox contents still clear when Messages stops.
 
@@ -72,7 +89,7 @@ If storage becomes unavailable during Wardriver or Recon, the main task stops ca
 
 ## Radio and acceptance limits
 
-The messaging transmitter uses **0 dBm raw SX1262 chip drive on both boards**. The Heltec V4-R8 has an external KCT8103L PA and attenuation network: raw chip drive is not measured antenna-port power. Its PA output has not been calibrated for this release. The U214 follows its own TCXO/RF-switch setup and 868–923 MHz hardware range. The full occupied bandwidth must fit the configured region and board before the radio starts.
+The messaging transmitter uses **0 dBm raw SX1262 chip drive on both boards**. The Heltec V4-R8 has an external KCT8103L PA and attenuation network: raw chip drive is not measured antenna-port power. Its PA output has not been calibrated for this release. The U214 follows its own TCXO/RF-switch setup and 868â€“923 MHz hardware range. The full occupied bandwidth must fit the configured region and board before the radio starts.
 
 The current software policy keeps RU and unknown/unhandled regions receive-only. It enforces at least five seconds between user sends/announcements, a bounded outgoing slot, channel assessment, and airtime-derived spacing. EU_868/TH use a 10% spacing parameter; UA_868/MY_919 use 1%; other explicitly supported entries use 100%. Spacing debt survives mode changes but is RAM-only and resets at reboot; it is not a persistent rolling-hour airtime ledger. These values describe the implementation, not measured airtime utilization or a regulatory certification. They do not establish collision-free reception or successful delivery.
 

@@ -34,7 +34,11 @@ constexpr bool LORA_SHARED_WITH_SD=true;
 constexpr float LORA_TCXO_VOLTS=3.0f;
 #else
 constexpr bool LORA_SHARED_WITH_SD=false;
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+constexpr float LORA_TCXO_VOLTS=3.0f;
+#else
 constexpr float LORA_TCXO_VOLTS=1.8f;
+#endif
 #endif
 constexpr bool LORA_USE_LDO=false;
 constexpr unsigned FEM_CTX=5,FEM_ENABLE=2;
@@ -75,6 +79,7 @@ struct FakeRadio {
   void setRfSwitchTable(const unsigned* p,Module::RfSwitchMode_t* table){lockCheck();std::copy(p,p+5,pins);switchTable=table;++tableInstalls;}
   unsigned getTimeOnAir(std::size_t){lockCheck();return airtimeUs;}
   unsigned getIrqFlags(){lockCheck();return flags;}
+  int clearIrqFlags(unsigned mask){lockCheck();flags&=~mask;return 0;}
   int startReceive(unsigned,unsigned enable,unsigned dio){lockCheck();calls.push_back('R');++arms;irqEnable=enable;irqDio=dio;flags=0;switchMode(Module::MODE_RX);return armState;}
   int startChannelScan(){lockCheck();calls.push_back('C');++cads;flags=0;switchMode(Module::MODE_RX);return cadState;}
   int getChannelScanResult(){lockCheck();return scanResult;}
@@ -128,10 +133,12 @@ lora_scan::Snapshot radioProfiles[2];lora_scan::Status radioStatus;lora_scan::Dw
 enum class RadioTransition {None,Receive,Standby};RadioTransition radioPending=RadioTransition::None;
 enum class ChatPhase {Off,Receive,Cad,Transmit};ChatPhase chatPhase=ChatPhase::Off;
 const std::uint8_t* chatFrame=nullptr;std::size_t chatFrameLength=0;
+std::uint32_t chatRxActivity=0,chatRxActivityAt=0;
 std::uint32_t chatDeadline=0,chatRetryAt=0,chatRequestedAt=0,chatNextTxAt=0,chatAirtimeMs=0,chatBudgetAt=0,chatBudgetDuration=0;
 bool chatBudgetArmed=false;
 void onRadio(){radioIRQ=true;}
 bool scannersConfigureLoRa();
+bool scannersMessagesBegin(mesh::Protocol,const char* publicPreset="");
 // SCANNER_IMPLEMENTATION
 }
 }
@@ -156,18 +163,27 @@ void begin(tunnel::mesh::Protocol p=tunnel::mesh::Protocol::Meshtastic){using na
 void queue(){using namespace tunnel;messaging::queued=true;serviceMessages();expect(chatPhase==ChatPhase::Cad&&messaging::inflight&&chatFrame,"queued frame waits in nonblocking CAD");}
 void txStart(){using namespace tunnel;queue();radio.flags=RADIOLIB_SX126X_IRQ_CAD_DONE;serviceMessages();expect(chatPhase==ChatPhase::Transmit&&radio.transmits==1,"clear CAD starts nonblocking TX");}
 int main(){using namespace tunnel;
+  for(const auto* preset:{"LONG_FAST","LONG_TURBO"}) {
+    reset();std::strcpy(config.messages.meshtastic_channel,"Custom");config.meshtastic_slot=3;
+    expect(scannersMessagesBegin(mesh::Protocol::Meshtastic,preset),"public chat tunes despite custom saved channel and slot");
+    const bool turbo=!std::strcmp(preset,"LONG_TURBO");
+    expect(radioStatus.active.frequency_mhz==(turbo?908.75f:906.875f) &&
+           radioStatus.active.bandwidth_khz==(turbo?500:250) && radioStatus.active.cr==(turbo?8:5) &&
+           radioStatus.active.sf==11 && radioStatus.active.sync_word==0x2b,"public preset selects complete US modem and default slot");
+    expect(scannersMessagesEnd() && !std::strcmp(config.messages.meshtastic_channel,"Custom") && config.meshtastic_slot==3,"session shortcut preserves saved configuration");
+  }
   reset();begin();expect(radio.frequency==906.875f&&radio.sync==0x2b,"Meshtastic messaging uses configured frequency/sync");
   expect((radio.irqEnable&4)&&radio.irqDio==2,"RX enables preamble status while DIO remains completion-only");
   expect(!scannersMessagesBegin(mesh::Protocol::MeshCore),"second owner cannot enter Messages");
   txStart();expect(!radioListening&&messaging::completions==0&&radio.drive==0,"TX waits for completion with conservative drive");
   expect(radio.transmitted==std::vector<std::uint8_t>(messaging::packet,messaging::packet+32),"driver receives unchanged stable frame bytes");
-#if !defined(LORA_TUNNEL_CARDPUTER_ADV)
+#if !defined(LORA_TUNNEL_CARDPUTER_ADV) && !defined(LORA_TUNNEL_WIO_L2_PRO)
   expect(radio.pins[0]==5&&radio.pins[1]==2&&hw::ctx==HIGH&&hw::csd==HIGH,"Heltec TX drives CTX high and enables FEM despite RX LNA");
 #endif
   serviceMessages();expect(messaging::completions==0&&chatPhase==ChatPhase::Transmit,"no false delivery before TX_DONE");
   nowMs=100;radio.flags=RADIOLIB_SX126X_IRQ_TX_DONE;serviceMessages();
   expect(chatPhase==ChatPhase::Receive&&radioListening&&messaging::lastSuccess&&messaging::completions==1,"TX_DONE completes once and restores RX");
-#if !defined(LORA_TUNNEL_CARDPUTER_ADV)
+#if !defined(LORA_TUNNEL_CARDPUTER_ADV) && !defined(LORA_TUNNEL_WIO_L2_PRO)
   expect(hw::ctx==LOW&&hw::csd==HIGH,"Heltec receive restores configured LNA CTX low");
 #endif
   expect(!busHeld,"main callbacks execute after SPI unlock");
@@ -210,6 +226,14 @@ int main(){using namespace tunnel;
   radio.flags=2;serviceMessages();expect(messaging::receives==1&&radio.reads==1&&radio.cads==0,"RX_DONE is consumed before starting a send");
   expect(messaging::received.size()==20&&messaging::received[19]==19,"valid receive bytes delivered outside bus lock");
   serviceMessages();expect(chatPhase==ChatPhase::Cad,"send may proceed on next idle receive tick");
+  reset();nowMs=UINT32_MAX-100;begin();messaging::queued=true;radio.flags=4;serviceMessages();
+  nowMs+=maximumPacketMs-1;serviceMessages();
+  expect(radio.flags==4 && radio.cads==0,"hold RX across wrap for a complete possible packet");
+  ++nowMs;serviceMessages();
+  expect(!radio.flags && !radio.cads && radioListening,"clear a stale preamble without stopping RX or transmitting");
+  serviceMessages();expect(chatPhase==ChatPhase::Cad,"stale preamble cannot starve a queued message; CAD still runs");
+  reset();begin();radio.flags=4;serviceMessages();nowMs+=maximumPacketMs;radio.flags|=2;serviceMessages();
+  expect(messaging::receives==1 && !radio.cads,"a completed frame wins even at the stale-preamble deadline");
   reset();begin();radio.flags=2;radio.readState=-7;serviceMessages();
   expect(messaging::receives==0&&counters.radio_errors==1&&radioListening,"CRC/read failure is counted but never delivered to decoder");
   reset();begin();radio.flags=2;radio.length=256;serviceMessages();

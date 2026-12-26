@@ -53,6 +53,8 @@ or the whole ESP-IDF source repository.
 
 ## Rebuild and relink
 
+For the Wio Tracker L2 Pro use the `wio-tracker-l2-pro` environment in the commands below, and download the Wio dependency companion for the same release as your firmware. Its manifest identifies the board-specific LovyanGFX version.
+
 Use Python and PlatformIO Core on your host. From the extracted application
 source directory, install the pinned dependencies without connecting a device:
 

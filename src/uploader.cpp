@@ -9,16 +9,18 @@
 #include "checked_sd_file.h"
 #include "board_config.h"
 #include "version.h"
-#include <SD.h>
+#include "storage_card.h"
 #include <WiFi.h>
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/ssl.h>
 #include <esp_system.h>
 #include <esp_heap_caps.h>
 #if defined(LORA_TUNNEL_CARDPUTER_ADV)
 #include <esp_freertos_hooks.h>
+#include "ui.h"
 #endif
 #include <Preferences.h>
 #include <atomic>
@@ -33,6 +35,11 @@ constexpr char staging[]="/lora-tunnel/uploads/staging.csv";
 constexpr const char* names[]={"WiGLE","Wardrift","WDGWars"};
 constexpr const char* endpoints[]={"https://api.wigle.net/api/v2/file/upload","https://wardrift.net/v1/ingest/signals","https://wdgwars.pl/api/v2/upload-csv"};
 constexpr size_t LineCapacity=8193;
+constexpr size_t ReadBlock=512;
+// Survives watchdog and software resets without writing NVS for every upload.
+constexpr uint32_t UploadMarker=0x4c545550;
+RTC_NOINIT_ATTR volatile uint32_t uploadInFlight;
+bool automaticPaused=false;
 std::atomic<bool> busy{false},cancelled{false};
 std::atomic<unsigned> requests{0},retryMask{0},authBlocked{0};
 std::atomic<uint32_t> nextRetry{0},nextJobPoll{0};
@@ -92,7 +99,7 @@ struct ParserStorage {
   ~ParserStorage(){release();}
   void release(){delete doc;doc=nullptr;free(line);line=nullptr;free(row);row=nullptr;}
   bool acquire(bool withRow) {
-    if(!line)line=static_cast<char*>(malloc(LineCapacity));
+    if(!line)line=static_cast<char*>(malloc(LineCapacity+ReadBlock));
     if(!doc)doc=new(std::nothrow) UploadDocument(4096);
     if(withRow&&!row)row=static_cast<char*>(malloc(upload::CsvRowCapacity));
     const bool ok=line&&doc&&doc->capacity()>=4096&&(!withRow||row);
@@ -103,7 +110,7 @@ bool stopped(){return cancelled.load(std::memory_order_relaxed);}
 bool delayUntil(uint32_t duration){const uint32_t start=millis();while(millis()-start<duration){if(stopped())return false;vTaskDelay(pdMS_TO_TICKS(50));}return true;}
 // Keep Cardputer's stdio cache bounded; every caller already owns StorageLock.
 File openFile(const char* path,const char* mode=FILE_READ) {
-  File file=SD.open(path,mode);
+  File file=storageCard.open(path,mode);
 #if defined(LORA_TUNNEL_CARDPUTER_ADV)
   if(file&&!file.isDirectory()&&!file.setBufferSize(512))file.close();
 #endif
@@ -128,20 +135,41 @@ void scheduleJobPoll(int service,uint32_t delay) {
 }
 // One line is bounded by the native writer's 8192-byte serialized-record limit.
 // Oversized/imported lines are drained and skipped without unbounded allocation.
-int readLine(File& file,char* line,size_t capacity) {
-  StorageLock lock;size_t used=0;bool overflow=false,any=false;
-  while(file.available()) {
-    const int c=file.read();if(c<0)return -2;any=true;
-    if(used+1<capacity)line[used++]=char(c);else overflow=true;
-    if(c=='\n')break;
-    if((used&255)==0 && stopped())return -2;
+struct SessionReader {
+  size_t position=0, next=0, buffered=0;
+  unsigned blocks=0;
+  int readLine(File& file,char* line,size_t bytes) {
+    char* block=line+LineCapacity;
+    size_t used=0;
+    bool overflow=false;
+    while(position<bytes) {
+      if(next==buffered) {
+        // Sleep outside StorageLock. taskYIELD cannot schedule lower-priority IDLE0.
+        if(++blocks%32==0)vTaskDelay(1);
+        if(stopped())return -2;
+        const size_t wanted=std::min(ReadBlock,bytes-position);
+        {StorageLock lock;buffered=file.read(reinterpret_cast<uint8_t*>(block),wanted);}
+        if(buffered!=wanted)return -2;
+        next=0;
+      }
+      const char* start=block+next;
+      const char* end=static_cast<const char*>(memchr(start,'\n',buffered-next));
+      const size_t length=end?size_t(end-start)+1:buffered-next;
+      next+=length;
+      position+=length;
+      if(used+length>=LineCapacity)overflow=true;
+      if(!overflow){memcpy(line+used,start,length);used+=length;}
+      if(end)break;
+    }
+    line[used]=0;
+    return overflow?-1:int(used);
   }
-  line[used]=0;if(!any)return 0;return overflow?-1:int(used);
-}
+};
 bool closedSession(const char* path,char digest[65],size_t& bytes,char* buffer,UploadDocument& doc) {
   File file;{StorageLock lock;file=openFile(path,FILE_READ);if(!file)return false;bytes=file.size();}
   if(bytes<2){closeFile(file);return false;}
-  const int first=readLine(file,buffer,LineCapacity);
+  SessionReader reader;
+  const int first=reader.readLine(file,buffer,bytes);
   bool ok=first>0&&!deserializeJson(doc,buffer)&&upload::integer(doc["schema"],1,1)&&
       !strcmp(doc["type"]|"","session_start")&&upload::wardriverMode(doc.as<JsonVariantConst>())&&!upload::synthetic(doc.as<JsonVariantConst>());
   char session[16]{};if(ok)strlcpy(session,doc["session"]|"",sizeof(session));
@@ -159,10 +187,11 @@ bool closedSession(const char* path,char digest[65],size_t& bytes,char* buffer,U
   {StorageLock lock;ok=file.seek(0);}
   size_t consumed=0;
   while(ok&&!stopped()&&consumed<bytes) {
-    const size_t amount=std::min(size_t(1024),bytes-consumed);size_t got;
+    const size_t amount=std::min(LineCapacity-1,bytes-consumed);size_t got;
     {StorageLock lock;got=file.read(reinterpret_cast<uint8_t*>(buffer),amount);}
     if(got!=amount){ok=false;break;}
-    mbedtls_sha256_update(&hash,reinterpret_cast<uint8_t*>(buffer),got);consumed+=got;taskYIELD();
+    mbedtls_sha256_update(&hash,reinterpret_cast<uint8_t*>(buffer),got);consumed+=got;
+    if(consumed%(16*1024)==0)vTaskDelay(1);
   }
   uint8_t raw[32];mbedtls_sha256_finish(&hash,raw);mbedtls_sha256_free(&hash);closeFile(file);
   if(!ok||stopped()||consumed!=bytes)return false;
@@ -179,7 +208,7 @@ bool loadCheckpoint(const char* directory,int service,int chunk,const char* hash
   result=Checkpoint{};bool found=false,existed=false;
   for(unsigned slot=0;slot<2;++slot) {
     char path[144];checkpointPath(path,directory,service,chunk,slot);StaticJsonDocument<1024> doc;
-    StorageLock lock;existed=existed||SD.exists(path);File file=openFile(path,FILE_READ);if(!file)continue;
+    StorageLock lock;existed=existed||storageCard.exists(path);File file=openFile(path,FILE_READ);if(!file)continue;
     const bool ok=file.size()<=1024&&!deserializeJson(doc,file);file.close();
     if(!ok||!doc["generation"].is<uint32_t>()||strcmp(doc["sha256"]|"",hash)||doc["source_bytes"].as<size_t>()!=bytes)continue;
     const char* state=doc["state"]|"";if(!*state||strlen(state)>=sizeof(result.state))continue;
@@ -215,7 +244,7 @@ bool saveCheckpoint(const char* directory,int service,int chunk,const char* hash
 bool setState(const char* directory,int service,int chunk,const char* hash,size_t bytes,Checkpoint& cp,const char* state) {
   strlcpy(cp.state,state,sizeof(cp.state));return saveCheckpoint(directory,service,chunk,hash,bytes,cp);
 }
-struct Response {int status=0;bool bodySent=false,complete=false;char body[2048]{};};
+struct Response {int status=0;bool bodySent=false,complete=false,lowMemory=false;char body[2048]{};};
 bool writeHttp(esp_http_client_handle_t client,const char* data,size_t size,Response& response,uint32_t started) {
   size_t sent=0;while(sent<size&&!stopped()&&millis()-started<60000) {
     const int n=esp_http_client_write(client,data+sent,int(size-sent));if(n<=0)return false;
@@ -230,7 +259,8 @@ Response requestHttp(const Work& work,int service,const char* csv,const char* fi
   esp_http_client_config_t settings{};settings.url=url;settings.timeout_ms=4000;settings.disable_auto_redirect=true;
   settings.crt_bundle_attach=esp_crt_bundle_attach;settings.buffer_size=2048;settings.buffer_size_tx=1024;
   settings.method=poll?HTTP_METHOD_GET:HTTP_METHOD_POST;
-  esp_http_client_handle_t client=esp_http_client_init(&settings);if(!client)return response;
+  esp_http_client_handle_t client=esp_http_client_init(&settings);
+  if(!client)return response;
   esp_http_client_set_header(client,"User-Agent","LORA-Tunnel/" TUNNEL_VERSION);
   esp_http_client_set_header(client,"Accept","application/json");
   if(service==0) {
@@ -250,7 +280,13 @@ Response requestHttp(const Work& work,int service,const char* csv,const char* fi
       strlcpy(suffix,"\r\n------LoraTunnelUploadBoundary--\r\n",sizeof(suffix));
     }
   }
-  const uint32_t started=millis();bool ok=!stopped()&&esp_http_client_open(client,int(bytes+strlen(prefix)+strlen(suffix)))==ESP_OK;
+  const uint32_t started=millis();
+  bool ok=!stopped()&&esp_http_client_open(client,int(bytes+strlen(prefix)+strlen(suffix)))==ESP_OK;
+  if(!ok&&!stopped()) {
+    int tlsError=0,flags=0;
+    esp_http_client_get_and_clear_last_tls_error(client,&tlsError,&flags);
+    response.lowMemory=tlsError==MBEDTLS_ERR_SSL_ALLOC_FAILED || tlsError==-MBEDTLS_ERR_SSL_ALLOC_FAILED;
+  }
   sampleUploadResources();
   if(ok&&!poll) {
     ok=writeHttp(client,prefix,strlen(prefix),response,started);File file;
@@ -259,6 +295,7 @@ Response requestHttp(const Work& work,int service,const char* csv,const char* fi
     while(ok&&sent<bytes) {
       size_t got;{StorageLock lock;got=file.read(reinterpret_cast<uint8_t*>(block),std::min(sizeof(block),bytes-sent));}
       if(!got){ok=false;break;}ok=writeHttp(client,block,got,response,started);sent+=got;
+      if(sent%(16*1024)==0)vTaskDelay(1);
     }
     closeFile(file);if(ok)ok=writeHttp(client,suffix,strlen(suffix),response,started);
   }
@@ -340,7 +377,8 @@ __attribute__((noinline)) bool processChunk(Work& work,const char* directory,con
       else if(uncertain)workServiceStatus(work,service,"receipt uncertain; manual retry needed");
       else if(result==upload::Receipt::Retryable && budget.attempts<3){
         if(polling)scheduleJobPoll(service,upload::retryDelay(budget.attempts));else scheduleRetry(service,upload::retryDelay(budget.attempts));
-        workServiceStatus(work,service,"temporary failure; retry scheduled");}
+        workServiceStatus(work,service,response.lowMemory?"TLS memory low; retry scheduled":"temporary failure; retry scheduled");}
+      else if(response.lowMemory)workServiceStatus(work,service,"TLS memory low; retry manually");
       else workServiceStatus(work,service,result==upload::Receipt::JobFailed?"server job failed; original kept":"upload rejected; manual retry available");
     }
   }
@@ -373,6 +411,7 @@ void pollSessionJobs(Work& work,const char* directory,const char* hash,size_t by
   if(!(work.mask&(1U<<2)))return;
   File jobs;{StorageLock lock;jobs=openFile(directory);}if(!jobs)return;
   while(!stopped()) {
+    vTaskDelay(1);
     char name[100]{};bool file=false;
     {StorageLock lock;File entry=jobs.openNextFile();if(!entry)break;file=!entry.isDirectory();
       const char* base=strrchr(entry.name(),'/');strlcpy(name,base?base+1:entry.name(),sizeof(name));entry.close();}
@@ -380,7 +419,7 @@ void pollSessionJobs(Work& work,const char* directory,const char* hash,size_t by
     // Process each chunk once even when both alternating slots exist. The
     // loader still validates both and chooses the newest valid generation.
     if(!slot){char other[144];checkpointPath(other,directory,2,int(chunk),1);
-      StorageLock lock;if(SD.exists(other))continue;}
+      StorageLock lock;if(storageCard.exists(other))continue;}
     Checkpoint cp;if(!loadCheckpoint(directory,2,int(chunk),hash,bytes,cp))continue;
     if((strcmp(cp.state,"job")&&strcmp(cp.state,"authjob"))||!upload::safeJobId(cp.job))continue;
     if(!processChunk(work,directory,hash,bytes,chunk,false))break;
@@ -393,7 +432,7 @@ __attribute__((noinline)) void processSession(Work& work,const char* path) {
   char hash[65];size_t bytes=0;if(!closedSession(path,hash,bytes,parser.line,*parser.doc))return;
   char directory[100];snprintf(directory,sizeof(directory),"%s/%s",root,hash);
   if(work.pollOnly){parser.release();pollSessionJobs(work,directory,hash,bytes);return;}
-  {StorageLock lock;if(!SD.mkdir(directory)){workStatus(work,"Cannot create upload checkpoints on SD");return;}}
+  {StorageLock lock;if(!storageCard.mkdir(directory)){workStatus(work,"Cannot create upload checkpoints on SD");return;}}
   bool alreadyComplete=true;
   for(int service=0;service<3;++service)if(work.mask&(1U<<service)) {
     Checkpoint complete;loadCheckpoint(directory,service,-2,hash,bytes,complete);
@@ -411,9 +450,16 @@ __attribute__((noinline)) void processSession(Work& work,const char* path) {
   if(!stageHeader(out)){closeFile(source);closeFile(out);workStatus(work,"Cannot stage upload CSV on SD");return;}
   unsigned chunk=0,rows=0;size_t chunkBytes;{StorageLock lock;chunkBytes=out.size();}
   bool ok=true;
+  SessionReader reader;
+  unsigned records=0;
   while(!stopped()) {
-    size_t rowStart;{StorageLock lock;rowStart=source.position();}
-    const int count=readLine(source,parser.line,LineCapacity);if(count==0)break;if(count==-2){ok=false;break;}if(count<0)continue;
+    // Also service the idle task on malformed, filtered and empty records.
+    if(++records%64==0)vTaskDelay(1);
+    const size_t rowStart=reader.position;
+    const int count=reader.readLine(source,parser.line,bytes);
+    if(count==0)break;
+    if(count==-2){ok=false;break;}
+    if(count<0)continue;
     parser.doc->clear();if(deserializeJson(*parser.doc,parser.line))continue;
     const size_t length=upload::csvRow(parser.doc->as<JsonVariantConst>(),parser.row,upload::CsvRowCapacity);if(!length)continue;
     if(chunkBytes+length>upload::CsvChunkLimit) {
@@ -425,11 +471,12 @@ __attribute__((noinline)) void processSession(Work& work,const char* path) {
       // offset and parse it again, retaining no row or JSON arena during TLS.
       {StorageLock lock;source=openFile(path,FILE_READ);ok=source&&source.size()==bytes&&source.seek(rowStart);}
       if(!ok)break;
+      reader=SessionReader{};
+      reader.position=rowStart;
       ++chunk;rows=0;if(!stageHeader(out)){ok=false;break;}chunkBytes=out.size();
       continue;
     }
     if(!writeCsv(out,parser.row,length)){ok=false;break;}chunkBytes+=length;++rows;
-    taskYIELD();
   }
   closeFile(source);parser.release();
   if(ok&&!stopped()&&finishCsv(out)) {
@@ -463,13 +510,14 @@ void worker(void* argument) {
     selfCheckState=ok?2:3;
     status(ok?"Offline upload memory check passed":"Offline upload memory check failed");
   } else {
-    if(ok) {StorageLock lock;ok=SD.mkdir(root);if(!ok)status("Upload staging unavailable");}
+    if(ok) {StorageLock lock;ok=storageCard.mkdir(root);if(!ok)status("Upload staging unavailable");}
     if(ok)ok=associate(*work);
     if(ok) {
       associationFailures=0;
       File directory;{StorageLock lock;directory=openFile("/sessions");}
       if(!directory)status("No completed sessions available");
       while(directory&&!stopped()) {
+        vTaskDelay(1);
         char path[100]{};bool isFile=false;
         {StorageLock lock;File entry=directory.openNextFile();if(!entry)break;
           isFile=!entry.isDirectory();const char* name=entry.name();const char* base=strrchr(name,'/');base=base?base+1:name;
@@ -505,6 +553,7 @@ void worker(void* argument) {
   // sequentially consistent read orders against uploaderCancel: a later cancel
   // clears the state itself, with no worker scheduling left to race against it.
   if(cancelled.load()) { retryMask=jobPollMask=0;nextRetry=nextJobPoll=0; }
+  uploadInFlight=0;
   busy=false;vTaskDelete(nullptr);
 #endif
 }
@@ -513,6 +562,7 @@ void finishMaintenance() {
   // No worker remains that can re-arm work after cancellation, including a
   // cancellation that arrived during the final checkpoint or BLE restore.
   if(cancelled.load()) {retryMask=jobPollMask=0;nextRetry=nextJobPoll=0;}
+  uploadInFlight=0;
   busy=false;
 }
 std::atomic<unsigned> bleCleanupPasses{0};
@@ -574,7 +624,15 @@ bool uploaderSelfCheck() {
   return false;
 #endif
 }
-bool uploaderBegin(){bootId=esp_random();initialPending=true;Preferences prefs;if(prefs.begin("lt-upload",true)){settingsEpoch=prefs.getUInt("epoch",1);prefs.end();}return true;}
+bool uploaderBegin(){
+  bootId=esp_random();
+  initialPending=true;
+  automaticPaused=uploadInFlight==UploadMarker;
+  if(automaticPaused)status("Upload interrupted; retry manually");
+  Preferences prefs;
+  if(prefs.begin("lt-upload",true)){settingsEpoch=prefs.getUInt("epoch",1);prefs.end();}
+  return true;
+}
 bool uploaderBusy(){return busy.load();}
 void uploaderCancel(){
   cancelled=true;requests=0;retryMask=jobPollMask=0;nextRetry=nextJobPoll=0;initialPending=false;
@@ -585,6 +643,8 @@ void uploaderCancel(){
 void uploaderStatus(char* destination,size_t capacity){if(!destination||!capacity)return;portENTER_CRITICAL(&statusMux);strlcpy(destination,statusText,capacity);portEXIT_CRITICAL(&statusMux);}
 void uploaderConfigChanged(){
   Preferences prefs;if(prefs.begin("lt-upload",false)){const uint32_t next=settingsEpoch+1;if(prefs.putUInt("epoch",next)==sizeof(next))settingsEpoch=next;prefs.end();}
+  automaticPaused=false;
+  uploadInFlight=0;
   authBlocked=0;associationFailures=0;initialPending=true;retryMask=jobPollMask=0;nextRetry=nextJobPoll=0;
 }
 bool uploaderRequest(int service) {
@@ -592,10 +652,11 @@ bool uploaderRequest(int service) {
   unsigned mask=service<0?enabled(config):(1U<<service);unsigned valid=0;
   for(int i=0;i<3;++i)if((mask&(1U<<i))&&credentials(config,i))valid|=1U<<i;
   if(!valid){status("Configure home Wi-Fi and service API keys");return false;}
+  if(automaticPaused){initialPending=false;wasIdle=true;automaticPaused=false;}
   associationFailures=0;authBlocked.fetch_and(~valid);requests.fetch_or(valid);return true;
 }
 void uploaderTick(bool idle,bool allowAutomatic,bool allowJobPolling) {
-  if(!idle){wasIdle=false;return;}if(busy)return;
+  if(!idle){wasIdle=false;return;}if(busy||automaticPaused)return;
   const unsigned manual=requests.exchange(0);unsigned mask=manual;
   if(allowAutomatic) {
     if(!wasIdle||initialPending){mask|=enabled(config);initialPending=false;}
@@ -612,12 +673,15 @@ void uploaderTick(bool idle,bool allowAutomatic,bool allowJobPolling) {
   if(!mask||!storageReady())return;
   Work* work=new(std::nothrow) Work;if(!work){status("Upload task allocation failed");return;}
   work->settings=config;work->mask=mask;work->manual=manual;work->epoch=settingsEpoch;work->pollOnly=pollOnly;work->pollMask=pollMask;cancelled=false;busy=true;
+  uploadInFlight=UploadMarker;
 #if defined(LORA_TUNNEL_CARDPUTER_ADV)
+  ui::prepareForUpload();
   if(!loggerRequestMaintenance(uploadMaintenance,work,finishMaintenance)) {
+    uploadInFlight=0;
     busy=false;memset(&work->settings,0,sizeof(work->settings));delete work;status("Upload maintenance unavailable");
   }
 #else
-  if(xTaskCreatePinnedToCore(worker,"upload",16384,work,1,nullptr,0)!=pdPASS){busy=false;memset(&work->settings,0,sizeof(work->settings));delete work;status("Upload worker unavailable");}
+  if(xTaskCreatePinnedToCore(worker,"upload",16384,work,1,nullptr,0)!=pdPASS){uploadInFlight=0;busy=false;memset(&work->settings,0,sizeof(work->settings));delete work;status("Upload worker unavailable");}
 #endif
 }
 }

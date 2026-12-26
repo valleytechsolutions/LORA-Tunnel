@@ -46,8 +46,19 @@ class Profile:
         """Compact operator label, e.g. 'MT LongFast' or 'MC Narrow'."""
         return ("MT " if self.protocol == "meshtastic" else "MC ") + self.label
 
-    def selectable(self):
+    def in_nominal_band(self):
         return fits_hardware(self.frequency_hz, self.bandwidth_hz)
+
+    def selectable(self):
+        # Reported working on a U214 in Brazil. Only these MeshCore receive
+        # presets may extend past the nominal upper edge. TX stays in band.
+        return self.in_nominal_band() or (
+            self.protocol == "meshcore" and self.frequency_hz == 923125000
+            and self.bandwidth_hz == 62500 and (self.region, self.id) in {
+                ("BR_902", "meshcore-BR_902-DEFAULT"),
+                ("ANZ", "meshcore-ANZ-SA_WA"),
+                ("ANZ", "meshcore-ANZ-QLD"),
+            })
 
 
 @dataclass(frozen=True)
@@ -105,6 +116,8 @@ PRESETS = {p.code: p for p in (
 MESHCORE = (
     ("US", "US-NARROW", 910.525, 62.5, 7, 5),
     ("US", "US-SOCAL", 927.875, 62.5, 7, 5),
+    # Sacramento Valley / Sierra foothills (SacMesh "SMF"); see docs/COMBINED_MESH.md.
+    ("US", "US-SAC_FOOTHILLS", 909.875, 62.5, 9, 5),
     ("US", "US-COSTA_RICA", 910.525, 125, 11, 5),
     ("EU_868", "EU_868-NARROW", 869.618, 62.5, 8, 8),
     ("EU_868", "EU_868-SF7", 869.618, 62.5, 7, 5),

@@ -16,7 +16,7 @@ def main():
     cc = str(Path(cxx).with_name(Path(cxx).name.replace('g++', 'gcc').replace('clang++', 'clang')))
     environment = os.environ.copy()
     environment['PATH'] = str(Path(cxx).parent) + os.pathsep + environment.get('PATH', '')
-    json_dir = ROOT / '.pio/libdeps/heltec-v4-r8-tft/ArduinoJson/src'
+    json_dir = crypto.parent / 'ArduinoJson/src'
     if not json_dir.is_dir():
         raise RuntimeError('The existing pinned ArduinoJson dependency must be installed.')
     flags = ['-O1', '-Wall', '-Wextra', '-ffunction-sections', '-fdata-sections',

@@ -9,11 +9,28 @@ from PIL import Image
 from .. import RadioError, config as configuration, mesh_tx, profiles
 from ..export import export_recon, export_session
 from ..recon_scan import Recon
+from ..sounds import CUES
 from ..store import list_sessions
 from ..updates import UpdateChecker
 from . import icons, recon_screens, screens
 from .gfx import (AMBER, BG, CYAN, FAINT, FOOTER_H, GREEN, H, LINE, MUTED, RED, STATUS_H, SURFACE, TEXT, W,
                   Canvas, clock, font, image)
+
+
+def battery_percent(supplies=Path("/sys/class/power_supply")):
+    for supply in sorted(supplies.glob("*")):
+        try:
+            if (supply / "type").read_text().strip() != "Battery":
+                continue
+            present = supply / "present"
+            if present.exists() and present.read_text().strip() == "0":
+                continue
+            value = int((supply / "capacity").read_text().strip())
+            if 0 <= value <= 100:
+                return value
+        except (OSError, ValueError):
+            continue
+    return None
 
 
 def make_recon(cfg, gps):
@@ -38,6 +55,7 @@ class App:
         self.toast_text, self.toast_color, self.toast_until = "", GREEN, 0.0
         self._sessions, self._sessions_at = [], 0.0
         self.dirty = True
+        self._battery_at, self._battery = -10.0, None
         self._first_run_checked = False
         self.updates = updates or UpdateChecker()
         self._check_updates_on_start = check_updates_on_start
@@ -267,8 +285,12 @@ class App:
         elif name == "meshcore_profile":
             options = [("AUTO", "Automatic", "")]
             for p in profiles.meshcore_profiles(cfg.get("region") or "US"):
-                options.append((p.id.split("-", 1)[1], p.label,
-                                "%.3f SF%d" % (p.frequency_mhz, p.spreading_factor) if p.selectable() else "out of band"))
+                detail = "%.3f SF%d" % (p.frequency_mhz, p.spreading_factor)
+                if not p.selectable():
+                    detail = "out of band"
+                elif not p.in_nominal_band():
+                    detail += " RX only"
+                options.append((p.id.split("-", 1)[1], p.label, detail))
         elif name in ("dwell_seconds", "survey_dwell_seconds"):
             options = [(v, "%d seconds" % v, "") for v in (5, 10, 15, 30, 45, 60, 120, 300)]
         elif name == "backend":
@@ -286,6 +308,12 @@ class App:
             if self.recon is not None and self.recon.state == "running" and name == "wigle_random_ble":
                 return self.toast("Stop scanning to change the WiGLE log", AMBER)
             return self.save_config(**{name: not cfg.get(name, default)})
+        elif name == "preview_sound":
+            options = [(key, label, "") for key, (label, _, _) in CUES.items()]
+            def preview(key):
+                if not self.recon.sound.play(key, preview=True):
+                    self.toast("Speaker playback unavailable", AMBER)
+            return self.push(screens.Picker("Preview alert sound", options, "Axon", preview))
         elif name == "update_check_start":
             return self.save_config(update_check_start=not cfg.get(name, True))
         elif name in ("recon_wifi", "recon_ble", "recon_sound"):
@@ -386,8 +414,13 @@ class App:
     def status_bar(self, c, screen):
         mark = image("radio-mark.png", (9, 15))
         c.paste(mark, (5, 2))
-        x = 18 + c.text((18, 2), "LORA TUNNEL", font("display", 12), GREEN)
         right = W - 5
+        now = time.monotonic()
+        if now - self._battery_at >= 5:
+            self._battery, self._battery_at = battery_percent(), now
+        level = "BAT --" if self._battery is None else "BAT %d%%" % self._battery
+        c.text_right(right, 4, level, font("monob", 9), AMBER if self._battery is not None and self._battery <= 15 else CYAN)
+        right -= int(c.text_width(level, font("monob", 9))) + 6
         c.text_right(right, 4, time.strftime("%H:%M"), font("monob", 9), TEXT)
         right -= 36
         gps = self.engine.gps.snapshot()
@@ -418,6 +451,8 @@ class App:
             blink = int(time.monotonic() * 2) % 2 == 0
             c.draw.ellipse((right - width + 5, 6, right - width + 11, 12), fill=RED if blink else (120, 30, 30))
             c.text((right - width + 14, 5), text, f, RED)
+            right -= width + 4
+        c.text((18, 2), "LORA TUNNEL", font("display", 12), GREEN, width=max(0, right - 21))
         c.line((0, STATUS_H, W, STATUS_H), fill=LINE)
 
     def footer(self, c, screen):

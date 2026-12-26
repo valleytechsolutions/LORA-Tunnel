@@ -17,6 +17,7 @@ std::atomic<bool> capturing{false};
 uint32_t shutdownErrors=0,shutdownDrops=0,shutdownAt=0;
 struct {std::atomic<uint32_t> storage_errors{0},log_drops{0};} counters;
 struct {char region[12]="US";bool buzzer=true,lora_enabled=true;int messages=0;} config;
+void previewTone(int) {}
 struct {void setEnabled(bool){}} alertPlayer;
 const int pdTRUE=1,portMAX_DELAY=0;
 int actions=1,busMutex=1;
@@ -44,7 +45,9 @@ bool uploaderBusy(){return false;}
 bool storageReady(){return storageOk;}
 bool scannersMessagesCancelTx(){return cancelOk;}
 bool scannersMessagesEnd(){return radioStopOk;}
-bool scannersMessagesBegin(mesh::Protocol){return radioStartOk;}
+const char* publicChatPreset="";
+int activeChatSettings(){return config.messages;}
+bool scannersMessagesBegin(mesh::Protocol,const char*){return radioStartOk;}
 bool scannersConfigureLoRa(){return true;}
 bool regionHardwareCompatible(){return true;}
 const char* defaultMessageChannel(){return "LongTurbo";}
@@ -83,6 +86,7 @@ unsigned sendCalls=0,announceCalls=0,enableCalls=0;
 int sentContact=-9;
 std::string sentText;
 void view(View& out){out=live;}
+bool active(){return live.active;}
 bool busy(){return busyFlag;}
 bool setTransmit(bool enabled){++enableCalls;if(!live.active)return false;if(enabled&&!live.identity_ready){strlcpy(live.status,"Identity unavailable; TX disabled",sizeof(live.status));return false;}live.tx_enabled=enabled;strlcpy(live.status,enabled?"TX enabled; send explicitly":"Listening; TX is off",sizeof(live.status));return true;}
 bool send(int index,const uint8_t*,const char* text,uint32_t,uint32_t){++sendCalls;sentContact=index;sentText=text;if(!live.active)return false;if(!live.tx_enabled){strlcpy(live.status,"Enable TX to send messages",sizeof(live.status));return false;}strlcpy(live.status,sendOk?"Message queued":"Wait five seconds between messages",sizeof(live.status));return sendOk;}
@@ -93,7 +97,7 @@ bool forgetContact(unsigned,const uint8_t*){return false;}
 bool updateSettings(int,const char*){return true;}
 void radioFailure(const char* text){live.tx_enabled=false;strlcpy(live.status,text,sizeof(live.status));}
 }}
-void startMessages(int protocol){messageOwner=MessageOwner::Active;messaging::live.active=true;messaging::live.identity_ready=true;messaging::live.protocol=mesh::Protocol(protocol);strlcpy(messaging::live.status,"Listening; TX is off",64);}
+void startMessages(int protocol,const char*){messageOwner=MessageOwner::Active;messaging::live.active=true;messaging::live.identity_ready=true;messaging::live.protocol=mesh::Protocol(protocol);strlcpy(messaging::live.status,"Listening; TX is off",64);}
 bool stopMessages(){if(!radioStopOk){strlcpy(model.notice,"Radio stop failed; retry before leaving",64);return false;}messageOwner=MessageOwner::Off;messaging::live={};return true;}
 
 // @MAIN_ACTIONS@

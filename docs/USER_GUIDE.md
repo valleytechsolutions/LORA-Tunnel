@@ -1,6 +1,6 @@
 # LORA Tunnel user guide
 
-This guide covers the Heltec Expansion Kit V2 / V4-R8 workflow for **0.5.0**. For Cardputer ADV with U214, use the [Cardputer guide](CARDPUTER_ADV.md) for keyboard controls, installation and power behavior. Both targets provide Wardriver, Recon, local logging and optional idle-only uploads.
+This guide covers LORA Tunnel **0.6.1** on the Heltec Expansion Kit V2 / V4-R8. For controls, installation and power on the other boards, see the [Cardputer ADV + U214 guide](CARDPUTER_ADV.md) or the [Wio Tracker L2 Pro guide](WIO_TRACKER_L2_PRO.md). All three support Wardriver, Recon, Messages and idle-only uploads.
 
 The LoRa mode selector offers Meshtastic, MeshCore and Both / slow scan. It saves to SD while capture is stopped. Combined mode alternates one selected profile per protocol; public MeshCore announcements and supported Meshtastic payloads decode locally. [Mesh profiles and decoding scope](COMBINED_MESH.md) · [Current release record](RELEASE_0_5_0.md).
 
@@ -67,7 +67,7 @@ Recon uses passive Wi-Fi/BLE observations and stops LoRa. Only enabled-category 
 
 *Both views are code renders with synthetic sample values. They do not demonstrate detection of those devices.*
 
-**FILTER** cycles categories. The list retains up to eight eligible recent summaries and shows two per page; arrows page through that window. Filters do not search the entire session file. Tap a result for a stable evidence snapshot.
+**FILTER** opens a dropdown of categories; tap one to apply it, or tap elsewhere to close. The list retains up to eight eligible recent summaries and shows two per page; arrows page through that window. Filters do not search the entire session file. Tap a result for a stable evidence snapshot.
 
 Evidence grades are **weak indicator**, **medium evidence** and **strong signature**. They describe matched broadcast evidence, not probabilities, authenticated identities or recording activity. A vendor prefix may cover several product families. An Apple manufacturer identifier alone does not establish an AirTag. Remote ID positions are self-reported, separate from receiver GPS, and do not prove the operator's current location. [Detection rules, provenance and limits](RECON.md).
 
@@ -86,7 +86,7 @@ Physical-button electrical/function acceptance remains pending. Set `ui.buttons_
 
 **Settings → Connection Keys** offers WiGLE API name/token, WDGWars token and Wi-Fi SSID/password fields. Tapping one opens the keyboard only when needed. Stop capture before saving. Entries are bounded to 127 bytes; Save writes a checked temporary configuration and retains a previous valid backup. Existing secret values are not displayed as a prefilled entry.
 
-**Version 0.5.0 supports optional uploads on both boards.** Service credentials plus explicit upload settings enable the separate idle-only uploader; see [Uploads](UPLOADS.md). Credentials are plaintext on the removable SD card; keep real `config.json`, backups and session logs out of public source archives. Leave credential fields empty if not needed.
+**Optional uploads run while capture is idle.** Service credentials plus explicit upload settings enable the separate idle-only uploader; see [Uploads](UPLOADS.md). Credentials are plaintext on the removable SD card; keep real `config.json`, backups and session logs out of public source archives. Leave credential fields empty if not needed.
 
 ## Shutdown and wake
 

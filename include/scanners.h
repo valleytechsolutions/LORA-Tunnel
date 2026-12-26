@@ -59,7 +59,7 @@ lora_scan::Status loraScanStatus();
 bool scannersConfigureLoRa();
 // Exclusive messaging owner; capture must be stopped. A failed end leaves the
 // workspace owned until standby can be confirmed and retried.
-bool scannersMessagesBegin(mesh::Protocol);
+bool scannersMessagesBegin(mesh::Protocol,const char* publicPreset="");
 bool scannersMessagesEnd();
 bool scannersMessagesCancelTx();
 void gnssEnd();

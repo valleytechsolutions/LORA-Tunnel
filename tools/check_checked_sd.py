@@ -37,12 +37,12 @@ def check():
         subprocess.run([cxx, "-std=c++14", "-O1", "-Wall", "-Wextra", "-I", str(ROOT / "include"),
                         "-c", str(ROOT / "src/checked_sd_file.cpp"), "-o", str(folder / "production.o")],
                        cwd=ROOT, env=environment, check=True)
-        for cardputer in (True, False):
-            output = folder / (("cardputer" if cardputer else "heltec") + (".exe" if os.name == "nt" else ""))
+        for target, flags in (("Heltec", []), ("Cardputer", ["-DLORA_TUNNEL_CARDPUTER_ADV"]),
+                              ("Wio", ["-DLORA_TUNNEL_WIO_L2_PRO"])):
+            output = folder / (target + (".exe" if os.name == "nt" else ""))
             args = [cxx, "-std=c++14", "-O1", "-Wall", "-Wextra", "-DLORA_TUNNEL_STORAGE_TEST",
                     "-I", str(ROOT / "include"), str(source), str(ROOT / "src/checked_sd_file.cpp"), "-o", str(output)]
-            if cardputer:
-                args += ["-DLORA_TUNNEL_CARDPUTER_ADV"]
+            args.extend(flags)
             if os.name == "nt":
                 args += ["-static-libgcc", "-static-libstdc++"]
             subprocess.run(args, cwd=ROOT, env=environment, check=True)

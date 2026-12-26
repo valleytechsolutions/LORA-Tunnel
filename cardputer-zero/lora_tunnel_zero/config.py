@@ -160,6 +160,8 @@ def validate(key, value):
             raise ConfigError("Up to 8 hashtag channels are allowed")
         return [_name(tag if tag.startswith("#") else "#" + tag) for tag in value if isinstance(tag, str)]
     if key == "meshcore_profile":
+        if value == "EU_868-CZ_NARROW":
+            return "EU_868-CZECH"
         names = {"AUTO"} | {row[1] for row in profiles.MESHCORE}
         if value not in names:
             raise ConfigError("Unknown MeshCore profile")

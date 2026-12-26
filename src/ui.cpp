@@ -6,6 +6,8 @@
 #include "lora_profiles.h"
 #include "ui_mesh_settings.h"
 #include "ui_messages.h"
+#include "battery_level.h"
+#include "alert_catalog.h"
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -16,8 +18,6 @@
 
 extern const uint8_t logoStart[] asm("_binary_assets_lora_tunnel_radio_logo_png_start");
 extern const uint8_t logoEnd[] asm("_binary_assets_lora_tunnel_radio_logo_png_end");
-extern const uint8_t vtsStart[] asm("_binary_assets_vts_official_logo_png_start");
-extern const uint8_t vtsEnd[] asm("_binary_assets_vts_official_logo_png_end");
 
 namespace {
 constexpr uint16_t BG = 0x0021, PANEL = 0x0843, GREEN = 0x77e0;
@@ -26,7 +26,7 @@ constexpr uint16_t AMBER = 0xfd20, RED = 0xf9aa, BORDER = 0x1368;
 constexpr const char* fields[] = {"WiGLE API name", "WiGLE API token",
   "WDGWars token", "Wi-Fi SSID", "Wi-Fi password"};
 
-enum class Page { Home, Wardriver, Recon, ReconDetail, Settings, Credentials, Regions, Keyboard, MeshSettings, MeshChoice, Messages };
+enum class Page { Home, Wardriver, Recon, ReconDetail, Settings, Credentials, Regions, Keyboard, MeshSettings, MeshChoice, Messages, AlertSounds };
 ui::messages::State messageState;
 unsigned messagePage=0;
 bool messageEditor=false;
@@ -36,6 +36,7 @@ int tab = 0, field = 0, keyPage = 0;
 unsigned meshField=0,meshChoice=0;
 constexpr unsigned MESH_CHOICES_PER_PAGE=4;
 uint8_t reconFilter = 0, reconPage = 0;
+bool reconFilterOpen = false;
 int focusIndex = -1;
 bool focusVisible = false;
 struct Rect { uint16_t x, y, w, h; };
@@ -52,14 +53,27 @@ bool dirty = true, wasPressed = false, splashShown = false;
 bool touchReleasePending = false;
 uint32_t touchReleasedAt = 0;
 constexpr uint32_t TOUCH_RELEASE_MS = 60;
-bool powerDialog=false, onboardingShown=false, regionOnboarding=false;
+bool powerDialog=false, volumeDialog=false, onboardingShown=false, regionOnboarding=false;
 int regionPage=0, regionSelected=-1;
 constexpr unsigned REGIONS_PER_PAGE=4;
-lgfx::LGFX_Sprite vtsMark;
-bool vtsReady=false;
 uint32_t bootAt = 0, paintedAt = 0;
 
-constexpr int FRAME_WIDTH = 240, FRAME_HEIGHT = 320;
+// Menu rectangles and button focus use the same logical coordinate system on both
+// touchscreens. Rasterize the controls at panel resolution and keep glyphs square.
+constexpr int LAYOUT_WIDTH=240, LAYOUT_HEIGHT=320;
+#if defined(LORA_TUNNEL_WIO_L2_PRO)
+constexpr int FRAME_WIDTH=320, FRAME_HEIGHT=240;
+constexpr char NAV_HELP[]="WAKE: MOVE  U/B: SELECT / HOLD BACK";
+constexpr char WAKE_HELP[]="Press U/B to wake the device.";
+#else
+constexpr int FRAME_WIDTH=240, FRAME_HEIGHT=320;
+constexpr char NAV_HELP[]="KEY: MOVE  USER: SELECT / HOLD BACK";
+constexpr char WAKE_HELP[]="Press USER to wake the device.";
+#endif
+constexpr int px(int x) {return x*FRAME_WIDTH/LAYOUT_WIDTH;}
+constexpr int py(int y) {return y*FRAME_HEIGHT/LAYOUT_HEIGHT;}
+constexpr int layoutX(int x) {return ((x+1)*LAYOUT_WIDTH-1)/FRAME_WIDTH;}
+constexpr int layoutY(int y) {return ((y+1)*LAYOUT_HEIGHT-1)/FRAME_HEIGHT;}
 constexpr size_t FRAME_BYTES = FRAME_WIDTH * FRAME_HEIGHT * sizeof(uint16_t);
 lgfx::LGFX_Sprite frame;
 void* frameBuffer = nullptr;
@@ -69,6 +83,19 @@ Page paintedPage = Page::Home;
 lgfx::LovyanGFX& gfx() {
   if (buffered) return frame;
   return hw::display();
+}
+
+void fillRect(int x,int y,int w,int h,uint16_t color) {
+  gfx().fillRect(px(x),py(y),px(x+w)-px(x),py(y+h)-py(y),color);
+}
+void drawRect(int x,int y,int w,int h,uint16_t color) {
+  gfx().drawRect(px(x),py(y),px(x+w)-px(x),py(y+h)-py(y),color);
+}
+void fillRoundRect(int x,int y,int w,int h,int radius,uint16_t color) {
+  gfx().fillRoundRect(px(x),py(y),px(x+w)-px(x),py(y+h)-py(y),radius,color);
+}
+void drawRoundRect(int x,int y,int w,int h,int radius,uint16_t color) {
+  gfx().drawRoundRect(px(x),py(y),px(x+w)-px(x),py(y+h)-py(y),radius,color);
 }
 
 void present() {
@@ -94,17 +121,17 @@ void label(const char* value, int x, int y, uint16_t color = WHITE,
   gfx().setTextSize(scale);
   gfx().setTextColor(color);
   gfx().setTextDatum(lgfx::textdatum_t::top_left);
-  gfx().drawString(bounded, x, y);
+  gfx().drawString(bounded, px(x), py(y));
 }
 
 void button(int x, int y, int width, int height, const char* name,
             uint16_t accent = CYAN, bool selected = false) {
-  gfx().fillRoundRect(x, y, width, height, 4, selected ? accent : PANEL);
-  gfx().drawRoundRect(x, y, width, height, 4, accent);
+  fillRoundRect(x, y, width, height, 4, selected ? accent : PANEL);
+  drawRoundRect(x, y, width, height, 4, accent);
   gfx().setTextSize(1);
   gfx().setTextColor(selected ? BG : accent);
   gfx().setTextDatum(lgfx::textdatum_t::middle_center);
-  gfx().drawString(name, x + width / 2, y + height / 2);
+  gfx().drawString(name, px(x + width / 2), py(y + height / 2));
   gfx().setTextDatum(lgfx::textdatum_t::top_left);
 }
 
@@ -116,21 +143,26 @@ void heading(const char* subtitle) {
   // Allocation failure keeps the direct UI usable without periodically blanking
   // the whole LCD. Only page transitions clear it; dynamic regions clear below.
   if (buffered || fullClearNeeded) gfx().fillScreen(BG);
-  else gfx().fillRect(0, 30, FRAME_WIDTH, 16, BG);
+  else fillRect(0, 30, LAYOUT_WIDTH, 16, BG);
   fullClearNeeded = false;
   // Small radio silhouette echoes the splash without decoding PNG each frame.
-  gfx().fillRect(12, 5, 2, 8, GREEN);
-  gfx().drawRoundRect(8, 12, 17, 16, 2, GREEN);
-  gfx().drawRect(12, 15, 9, 5, CYAN);
-  gfx().fillRect(12, 23, 9, 1, GREEN);
+  fillRect(12, 5, 2, 8, GREEN);
+  drawRoundRect(8, 12, 17, 16, 2, GREEN);
+  drawRect(12, 15, 9, 5, CYAN);
+  fillRect(12, 23, 9, 1, GREEN);
   label("LORA TUNNEL", 33, 9, GREEN, 2, 15);
-  if(vtsReady) vtsMark.pushSprite(&gfx(),207,1);
   label(subtitle, 9, 32, MUTED, 1, 36);
   if (!buffered) label("UI BUFFER LOW: DIRECT DISPLAY", 3, 0, AMBER, 1, 38);
 }
 
+void batteryIndicator(int percent) {
+  auto& display=gfx();
+  display.setTextDatum(lgfx::textdatum_t::top_left);
+  ui::drawBatteryIndicator(display,FRAME_WIDTH-4,py(9),percent,BG,MUTED,CYAN,AMBER);
+}
+
 void splash() {
-  heading("BETA / " TUNNEL_VERSION);
+  heading("FIRMWARE / " TUNNEL_VERSION);
   const size_t size = logoEnd - logoStart;
   if (size > 24) {
     const uint32_t width = (uint32_t{logoStart[16]} << 24) |
@@ -140,8 +172,9 @@ void splash() {
                            (uint32_t{logoStart[21]} << 16) |
                            (uint32_t{logoStart[22]} << 8) | logoStart[23];
     if (width && height && width <= 4096 && height <= 4096) {
-      const float scale = 180.0f / std::max(width, height);
-      gfx().drawPng(logoStart, size, 30, 48, 180, 180, 0, 0, scale);
+      const int side=py(180);
+      const float scale = float(side) / std::max(width, height);
+      gfx().drawPng(logoStart, size, (FRAME_WIDTH-side)/2, py(48), side, side, 0, 0, scale);
     }
   }
   label("WIFI + BLE + LORA", 18, 234, CYAN, 2, 18);
@@ -150,7 +183,7 @@ void splash() {
 }
 
 void statusLines(const ui::Model& m) {
-  gfx().fillRect(8, 48, 224, 24, BG);
+  fillRect(8, 48, 224, 24, BG);
   char status[40];
   if (std::isfinite(m.battery) && m.battery > 0) {
     snprintf(status, sizeof(status), "%s %s  %.2fV", m.sd ? "SD OK" : "SD !",
@@ -165,7 +198,7 @@ void statusLines(const ui::Model& m) {
 }
 
 void setPage(Page next) {
-  if (page != next) { page = next; focusIndex = -1; fullClearNeeded = true; }
+  if (page != next) { page = next; focusIndex = -1; fullClearNeeded = true; reconFilterOpen = false; volumeDialog = false; }
   dirty = true;
 }
 
@@ -174,7 +207,7 @@ bool modeMatches(const ui::Model& m) {
 }
 
 void sessionControls(const ui::Model& m) {
-  const char* name = !modeMatches(m) ? "SWITCHING..." : m.running ? "STOP + SAVE" :
+  const char* name = m.messages.active?"STOP CHAT":!modeMatches(m) ? "SWITCHING..." : m.running ? "STOP + SAVE" :
                      page == Page::Recon ? "START RECON" : "START DRIVE";
   button(8, 280, 48, 32, "HOME", CYAN);
   button(64, 280, 108, 32, name, m.running ? AMBER : GREEN, true);
@@ -182,9 +215,9 @@ void sessionControls(const ui::Model& m) {
 }
 
 void modeCard(int top, const char* title, const char* subtitle, uint16_t accent) {
-  gfx().fillRoundRect(8, top, 224, 52, 5, PANEL);
-  gfx().drawRoundRect(8, top, 224, 52, 5, accent);
-  gfx().fillRect(8, top + 9, 4, 34, accent);
+  fillRoundRect(8, top, 224, 52, 5, PANEL);
+  drawRoundRect(8, top, 224, 52, 5, accent);
+  fillRect(8, top + 9, 4, 34, accent);
   label(title, 22, top + 9, accent, 2, 16);
   label(subtitle, 22, top + 35, MUTED, 1, 33);
 }
@@ -197,12 +230,12 @@ void home(const ui::Model& m) {
   modeCard(146, "RECON", m.running && m.recon ? "SESSION RUNNING / TAP TO RETURN" :
            "Indicators / evidence / alerts", CYAN);
   button(8, 208, 224, 34, "SETTINGS / DEVICE PREFERENCES", CYAN);
-  gfx().fillRect(8, 250, 224, 66, BG);
+  fillRect(8, 250, 224, 66, BG);
   button(8,246,224,28,"MESSAGES / MESHTASTIC + MESHCORE",GREEN);
   if (m.notice[0]) label(m.notice, 9, 280, AMBER, 1, 37);
-  else label(m.running ? "Capture continues while on Home." : "Choose a mode, then start a session.",
+  else label(m.messages.active?"Chat active / tap Messages to return":m.running ? "Capture continues while on Home." : "Choose a mode, then start a session.",
              9, 280, MUTED, 1, 37);
-  label(m.buttons_enabled ? "KEY: MOVE  USER: SELECT / HOLD BACK" : "TOUCH CONTROL / BUTTONS OFF", 9, 300, MUTED, 1, 37);
+  label(m.buttons_enabled ? NAV_HELP : "TOUCH CONTROL / BUTTONS OFF", 9, 300, MUTED, 1, 37);
 }
 
 void wardriver(const ui::Model& m) {
@@ -220,34 +253,44 @@ void wardriver(const ui::Model& m) {
     label(names[i], left + (72 - strlen(names[i]) * 6) / 2, 81, ink, 1, 10);
     label(count, left + (72 - strlen(count) * 6) / 2, 93, ink, 1, 10);
   }
-  gfx().fillRect(8, 110, 224, 22, BG);
+  fillRect(8, 110, 224, 22, BG);
   label(m.running && !m.recon ? "CAPTURING" : "READY", 9, 112, m.running && !m.recon ? GREEN : MUTED, 2, 10);
   label(m.phase[0] ? m.phase : "IDLE", 143, 114, CYAN, 1, 13);
-  gfx().fillCircle(225, 119, 4, m.running && !m.recon ? GREEN : MUTED);
+  gfx().fillCircle(px(225), py(119), 4, m.running && !m.recon ? GREEN : MUTED);
 
   bool any = false;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < (tab==2?3:4); ++i) {
     const char* row = m.recent[tab][i];
-    gfx().fillRoundRect(8, 136 + i * 26, 224, 24, 3, PANEL);
+    fillRoundRect(8, 136 + i * 26, 224, 24, 3, PANEL);
     if (!row[0]) continue;
     any = true;
-    gfx().fillRect(8, 140 + i * 26, 3, 16, GREEN);
+    fillRect(8, 140 + i * 26, 3, 16, GREEN);
     label(row, 16, 140 + i * 26, WHITE, 1, 35);
     if(tab==2)label(m.mesh_recent_detail[i],16,150+i*26,MUTED,1,35);
     else if (strnlen(row, 48) > 35) label(row + 35, 16, 150 + i * 26, MUTED, 1, 12);
   }
-  gfx().fillRect(8, 246, 224, 30, BG);
-  if (!any) {
+  fillRect(8, 246, 224, 30, BG);
+  if (!any && !(tab==2 && m.messages.active)) {
     label("NO OBSERVATIONS YET", 44, 178, MUTED, 1, 30);
     label(tab == 2 && !m.lora_ready ? "Check LoRa profile / region" :
           "Start a session to populate this view", 14, 194, MUTED, 1, 36);
+  }
+  if(tab==2) {
+    fillRect(8,212,224,31,BG);
+    const auto* latest=ui::messages::latestChannel(m);
+    if(latest) {
+      char preview[50];snprintf(preview,sizeof(preview),"%.12s: %.24s",latest->outgoing?"You":latest->name,latest->text);
+      label(preview,9,213,WHITE,1,36);
+    } else if(m.messages.active)label("Chat listening / waiting for text",9,213,CYAN,1,36);
+    else if(m.last_channel_text[0])label(m.last_channel_text,9,213,WHITE,1,36);
+    button(8,225,224,24,"OPEN MESSAGES",GREEN);
   }
   char detail[56];
   if (tab == 2) snprintf(detail, sizeof(detail), "RX %.39s", m.profile[0] ? m.profile : "not configured");
   else snprintf(detail, sizeof(detail), "DROP %lu  ERR %lu  GPS %s",
                 static_cast<unsigned long>(m.drops), static_cast<unsigned long>(m.errors),
                 m.nmea_chars ? "DATA" : "WAIT");
-  label(detail, 9, 248, (m.drops || m.errors) ? AMBER : MUTED, 1, 37);
+  label(detail, 9, tab==2?251:248, (m.drops || m.errors) ? AMBER : MUTED, 1, 37);
   if (tab == 2 && (m.drops || m.errors)) {
     snprintf(detail, sizeof(detail), "DROP %lu  ERR %lu", static_cast<unsigned long>(m.drops),
              static_cast<unsigned long>(m.errors));
@@ -291,17 +334,37 @@ unsigned filteredMatches(const ui::Model& m, uint8_t indices[8]) {
   return count;
 }
 
+// The filter dropdown lists every category in two columns over the match list.
+constexpr unsigned FILTER_ROWS = (LAST_CATEGORY + 2) / 2;
+Rect filterOption(uint8_t category) {
+  const unsigned column = category / FILTER_ROWS, row = category % FILTER_ROWS;
+  return Rect{uint16_t(12 + column * 110), uint16_t(110 + row * 25), 106, 22};
+}
+
+void closeReconFilter() { reconFilterOpen = false; fullClearNeeded = true; }
+
+void reconFilterDropdown() {
+  fillRoundRect(8, 106, 224, 206, 4, BG);
+  drawRoundRect(8, 106, 224, 206, 4, CYAN);
+  for (uint8_t category = 0; category <= LAST_CATEGORY; ++category) {
+    const Rect r = filterOption(category);
+    button(r.x, r.y, r.w, r.h, categoryShort(category), CYAN, category == reconFilter);
+  }
+}
+
 void recon(const ui::Model& m) {
   heading("RECON / MATCHED INDICATORS");
   statusLines(m);
   char text[48];
-  snprintf(text, sizeof(text), "FILTER: %s >", categoryShort(reconFilter));
+  snprintf(text, sizeof(text), "FILTER: %s %s", categoryShort(reconFilter), reconFilterOpen ? "^" : "v");
   button(8, 78, 168, 26, text, CYAN);
   button(184, 78, 48, 26, m.recon_alerts ? "MUTE" : "SOUND", m.recon_alerts ? GREEN : MUTED);
-  gfx().fillRect(8, 110, 224, 22, BG);
+  if (reconFilterOpen) { reconFilterDropdown(); return; }
+  fillRect(8, 110, 224, 22, BG);
+  if (hw::alertVolumeAdjustable()) button(184, 108, 48, 24, "VOLUME", AMBER);
   snprintf(text, sizeof(text), "MATCHES %lu / BUZZER %s", static_cast<unsigned long>(m.recon_total),
            m.recon_alerts ? "ON" : "OFF");
-  label(text, 9, 112, CYAN, 1, 35);
+  label(text, 9, 112, CYAN, 1, 28);
   label(m.running && m.recon ? "RECON RUNNING" : "RECON READY", 9, 123, m.running && m.recon ? GREEN : MUTED, 1, 25);
   uint8_t indices[8];
   const unsigned count = filteredMatches(m, indices);
@@ -309,12 +372,12 @@ void recon(const ui::Model& m) {
   if (reconPage >= pages) reconPage = pages - 1;
   for (unsigned slot = 0; slot < 2; ++slot) {
     const int top = 136 + slot * 52;
-    gfx().fillRoundRect(8, top, 224, 48, 3, PANEL);
+    fillRoundRect(8, top, 224, 48, 3, PANEL);
     const unsigned offset = reconPage * 2 + slot;
     if (offset >= count) continue;
     const uint8_t i = indices[offset];
     const uint16_t color = confidenceColor(m.recon_confidence[i]);
-    gfx().fillRect(8, top + 6, 3, 36, color);
+    fillRect(8, top + 6, 3, 36, color);
     label(m.recon_recent[i], 16, top + 4, WHITE, 1, 35);
     snprintf(text, sizeof(text), "%s / %s", categoryShort(m.recon_categories[i]), confidenceText(m.recon_confidence[i]));
     label(text, 16, top + 15, color, 1, 35);
@@ -328,11 +391,11 @@ void recon(const ui::Model& m) {
     label("A match is evidence, not identity.", 14, 216, MUTED, 1, 36);
   }
   button(8, 242, 40, 26, "<", CYAN);
-  gfx().fillRect(50, 242, 140, 26, BG);
+  fillRect(50, 242, 140, 26, BG);
   snprintf(text, sizeof(text), "%u/%u  %u RECENT", static_cast<unsigned>(reconPage) + 1, pages, count);
   label(text, 57, 251, MUTED, 1, 22);
   button(192, 242, 40, 26, ">", CYAN);
-  gfx().fillRect(8, 270, 224, 8, BG);
+  fillRect(8, 270, 224, 8, BG);
   if (m.notice[0]) label(m.notice, 9, 270, AMBER, 1, 37);
   else {
     snprintf(text, sizeof(text), "DROP %lu  ERR %lu", static_cast<unsigned long>(m.drops), static_cast<unsigned long>(m.errors));
@@ -350,19 +413,66 @@ void wrapped(const char* value, int x, int y, size_t maximum, uint16_t color) {
 
 void reconDetail() {
   heading("RECON / OBSERVATION EVIDENCE");
-  gfx().fillRoundRect(8, 52, 224, 56, 4, PANEL);
+  fillRoundRect(8, 52, 224, 56, 4, PANEL);
   wrapped(tunnel::recon::categoryName(static_cast<tunnel::recon::Category>(detail.category)), 14, 61, 64, CYAN);
   label(confidenceText(detail.confidence), 14, 93, confidenceColor(detail.confidence), 1, 36);
-  gfx().fillRoundRect(8, 118, 224, 56, 4, PANEL);
+  fillRoundRect(8, 118, 224, 56, 4, PANEL);
   label("OBSERVED SUMMARY", 14, 126, GREEN, 1, 36);
   wrapped(detail.title, 14, 143, sizeof(detail.title), WHITE);
-  gfx().fillRoundRect(8, 184, 224, 64, 4, PANEL);
+  fillRoundRect(8, 184, 224, 64, 4, PANEL);
   label("MATCH EVIDENCE", 14, 192, GREEN, 1, 36);
   wrapped(detail.evidence[0] ? detail.evidence : "No further evidence reported", 14, 210, sizeof(detail.evidence), WHITE);
   label("Evidence does not confirm identity.", 14, 259, MUTED, 1, 36);
   button(8, 280, 224, 32, "< BACK TO MATCHES", CYAN);
 }
 
+unsigned previewIndex=0;
+// Volume slider overlay: tap the track to set a level, or step with - / +.
+constexpr uint8_t VOLUME_MIN=10, VOLUME_MAX=100, VOLUME_STEP=10;
+constexpr int SLIDER_X=24, SLIDER_W=192, SLIDER_Y=160;
+constexpr Rect VOLUME_TRACK{16,144,208,32}, VOLUME_DOWN{16,196,60,32}, VOLUME_UP{164,196,60,32}, VOLUME_DONE{84,196,72,32};
+void openVolume() { volumeDialog=true; focusIndex=-1; dirty=true; }
+void closeVolume() { volumeDialog=false; fullClearNeeded=true; dirty=true; }
+void applyVolume(int percent) {
+  percent=std::max<int>(VOLUME_MIN,std::min<int>(VOLUME_MAX,percent));
+  hw::setAlertVolume(uint8_t(percent));
+  hw::alertTone(1568,90); // Short preview at the new level.
+  dirty=true;
+}
+void volumePopup() {
+  const uint8_t level=hw::alertVolume();
+  fillRoundRect(8,110,224,132,8,PANEL);
+  drawRoundRect(8,110,224,132,8,AMBER);
+  label("ALERT VOLUME",17,122,AMBER,1,20);
+  char text[8];
+  snprintf(text,sizeof(text),"%u%%",unsigned(level));
+  label(text,160,118,WHITE,2,5);
+  const int filled=(level-VOLUME_MIN)*SLIDER_W/(VOLUME_MAX-VOLUME_MIN);
+  fillRoundRect(SLIDER_X,SLIDER_Y-3,SLIDER_W,6,3,BG);
+  if(filled>0) fillRoundRect(SLIDER_X,SLIDER_Y-3,filled,6,3,GREEN);
+  fillRoundRect(SLIDER_X+filled-5,SLIDER_Y-10,10,20,3,WHITE);
+  label("10%",SLIDER_X,176,MUTED,1,4);
+  label("100%",SLIDER_X+SLIDER_W-24,176,MUTED,1,4);
+  button(VOLUME_DOWN.x,VOLUME_DOWN.y,VOLUME_DOWN.w,VOLUME_DOWN.h,"-",CYAN);
+  button(VOLUME_DONE.x,VOLUME_DONE.y,VOLUME_DONE.w,VOLUME_DONE.h,"DONE",GREEN);
+  button(VOLUME_UP.x,VOLUME_UP.y,VOLUME_UP.w,VOLUME_UP.h,"+",CYAN);
+}
+void alertSounds() {
+  heading("ALERT SOUNDS");
+  char count[24];
+  snprintf(count,sizeof(count),"SOUND %u OF %u",previewIndex+1,tunnel::alerts::galleryCount);
+  label(count,12,67,MUTED,1,32);
+  label(tunnel::alerts::galleryNames[previewIndex],12,96,WHITE,2,18);
+  button(8,150,108,36,"< PREVIOUS",CYAN);
+  button(124,150,108,36,"NEXT >",CYAN);
+  button(8,204,224,40,"PLAY SOUND",GREEN);
+  if(hw::alertVolumeAdjustable()) {
+    char volume[24];
+    snprintf(volume,sizeof(volume),"VOLUME: %u%%",unsigned(hw::alertVolume()));
+    button(8,248,224,28,volume,AMBER);
+  }
+  button(8,280,224,32,"< SETTINGS",CYAN);
+}
 void settings(const ui::Model& m) {
   heading("SETTINGS / DEVICE PREFERENCES");
   char region[40];
@@ -371,14 +481,15 @@ void settings(const ui::Model& m) {
   button(8,102,224,38,"CONNECTION KEYS",CYAN);
   button(8,152,224,38,"POWER",AMBER);
   button(8,202,224,32,"MESH RADIO / DECODE SETTINGS",GREEN);
-  if(m.notice[0]) wrapped(m.notice,12,246,sizeof(m.notice),AMBER);
+  button(8,238,224,27,"ALERT SOUNDS",CYAN);
+  if(m.notice[0]) label(m.notice,10,268,AMBER,1,37);
   button(8,280,108,32,"< BACK",CYAN);
   button(124,280,108,32,"RETRY SD",GREEN);
 }
 
 void meshSettings(const ui::Model& m) {
   heading("MESH RADIO / DECODE SETTINGS");
-  gfx().fillRect(0,47,FRAME_WIDTH,227,BG);
+  fillRect(0,47,LAYOUT_WIDTH,227,BG);
   label(m.profile[0]?m.profile:"Choose a region in Settings",9,49,CYAN,1,37);
   for(unsigned i=0;i<ui::mesh_settings::FieldCount;++i) {
     char summary[37];ui::mesh_settings::summary(i,m,summary,sizeof(summary));
@@ -392,7 +503,7 @@ void meshSettings(const ui::Model& m) {
 
 void meshChoices(const ui::Model& m) {
   heading(ui::mesh_settings::fieldTitles[meshField]);
-  gfx().fillRect(0,47,FRAME_WIDTH,227,BG);
+  fillRect(0,47,LAYOUT_WIDTH,227,BG);
   const auto choice=ui::mesh_settings::option(meshField,meshChoice,m);
   const unsigned count=ui::mesh_settings::count(meshField,m);
   char text[64];
@@ -427,7 +538,7 @@ void meshChoices(const ui::Model& m) {
 
 void credentials(const ui::Model& m) {
   heading("SD CONFIG / CONNECTION KEYS");
-  if (!buffered) gfx().fillRect(0, 250, FRAME_WIDTH, 24, BG);
+  if (!buffered) fillRect(0, 250, LAYOUT_WIDTH, 24, BG);
   for (int i = 0; i < 5; ++i) button(8, 48 + i * 34, 224, 29, fields[i], i < 3 ? GREEN : CYAN);
   label("Tap a field to enter a replacement.", 12, 224, MUTED, 1, 36);
   label("Secrets are stored on the SD card.", 12, 237, MUTED, 1, 36);
@@ -470,12 +581,12 @@ void regions(const ui::Model& m) {
   button(124,280,108,32,"SAVE REGION",regionSelected<0?MUTED:GREEN);
 }
 void powerPopup(const ui::Model& m) {
-  gfx().fillRoundRect(8,72,224,190,8,PANEL);
-  gfx().drawRoundRect(8,72,224,190,8,AMBER);
+  fillRoundRect(8,72,224,190,8,PANEL);
+  drawRoundRect(8,72,224,190,8,AMBER);
   label(m.shutting_down?"SAVING + SHUTTING DOWN":"POWER OFF?",17,87,AMBER,1,35);
   label("Stop capture and save the session",17,113,WHITE,1,34);
   label("before entering low-power sleep.",17,129,WHITE,1,34);
-  label("Press USER to wake the device.",17,155,CYAN,1,34);
+  label(WAKE_HELP,17,155,CYAN,1,34);
   label("Hardware POWER is independent.",17,173,MUTED,1,34);
   if(m.shutdown_error[0]) label(m.shutdown_error,17,194,AMBER,1,34);
   if(m.shutting_down) {
@@ -488,18 +599,19 @@ void powerPopup(const ui::Model& m) {
 
 unsigned messageRowStart() {
   using ui::messages::Screen;
-  return messageState.screen==Screen::Contact?144:messageState.screen==Screen::Trust?186:
+  return messageState.screen==Screen::Detail?200:messageState.screen==Screen::Contact?144:messageState.screen==Screen::Trust?186:
          messageState.screen==Screen::TxConfirm?180:92;
 }
 unsigned messageVisible() {
   using ui::messages::Screen;
+  if(ui::messages::feed(messageState.screen))return 3;
   return messageState.screen==Screen::Contact?3:messageState.screen==Screen::Trust||messageState.screen==Screen::TxConfirm?2:4;
 }
 void messageScreen(const ui::Model& m) {
   using ui::messages::Screen;
-  auto& s=messageState;heading(ui::messages::title(s));
-  ui::messages::refreshRecord(s,m);
-  gfx().fillRect(0,47,FRAME_WIDTH,227,BG);
+  auto& s=messageState;ui::messages::refreshRecord(s,m);
+  heading(ui::messages::title(s));
+  fillRect(0,47,LAYOUT_WIDTH,227,BG);
   char text[80];
   if(s.screen==Screen::Contact||s.screen==Screen::Trust) {
     snprintf(text,sizeof(text),"%.25s !%08lX",s.contact.name,(unsigned long)s.contact.node);label(text,9,50,CYAN,1,37);
@@ -526,7 +638,13 @@ void messageScreen(const ui::Model& m) {
     label("Only the selected mesh uses the radio.",9,97,WHITE,1,37);
     label(m.messages.channel,9,123,CYAN,1,37);label(m.profile,9,139,MUTED,1,37);
   } else {
-    if(s.screen==Screen::Mode) {
+    if(ui::messages::feed(s.screen)) {
+      snprintf(text,sizeof(text),"%s  /  %.19s",ui::messages::protocolName(m.messages.protocol),
+               s.screen==Screen::Thread?s.record.name:m.messages.channel);
+      label(text,9,50,GREEN,1,37);
+      label(m.profile,9,64,CYAN,1,37);
+      label(m.messages.tx_enabled?"Send and receive":"Listening / TX off",9,79,MUTED,1,37);
+    } else if(s.screen==Screen::Mode) {
       label("One radio / choose one protocol",9,52,CYAN,1,37);
       label(m.running?"Stop + save capture before messaging":"Receive first; enable TX when ready",9,69,m.running?AMBER:MUTED,1,37);
     } else {
@@ -538,33 +656,62 @@ void messageScreen(const ui::Model& m) {
   const unsigned count=ui::messages::count(s,m),visible=messageVisible();
   const unsigned pages=std::max(1U,(count+visible-1)/visible);messagePage=std::min(messagePage,pages-1);
   for(unsigned i=0;i<visible && messagePage*visible+i<count;++i) {
-    ui::messages::row(s,messagePage*visible+i,m,text,sizeof(text));
-    button(8,int(messageRowStart()+i*34),224,30,text,GREEN);
+    const unsigned index=messagePage*visible+i;
+    const int top=int(messageRowStart()+i*34);
+    if(ui::messages::feed(s.screen)) {
+      unsigned rows[tunnel::messaging::HistoryCount];ui::messages::feedRows(s.screen,s.record,m,rows);
+      const auto& r=m.messages.history[rows[index]];
+      fillRoundRect(8,top,224,30,4,PANEL);
+      snprintf(text,sizeof(text),"%.15s  %.19s",s.screen==Screen::Directs?r.name:r.outgoing?"You":r.name,
+               tunnel::messaging::deliveryName(r.delivery));
+      label(text,13,top+3,r.outgoing?CYAN:GREEN,1,35);
+      label(r.text,13,top+16,WHITE,1,35);
+    } else {
+      ui::messages::row(s,index,m,text,sizeof(text));
+      button(8,top,224,30,text,GREEN);
+    }
   }
-  if(!count && s.screen!=Screen::Detail && s.screen!=Screen::Identity)label(s.screen==Screen::Contacts?"No contacts / wait for announcements":"No messages yet",9,102,MUTED,1,37);
+  if(!count && s.screen!=Screen::Identity) {
+    const char* empty=s.screen==Screen::Mode?"Saving capture...":s.screen==Screen::Directs?"No DMs yet. New DM opens contacts.":
+        s.screen==Screen::Contacts?"No contacts / wait for announcements":"Listening for messages...";
+    label(empty,9,102,MUTED,1,37);
+  }
+  if(ui::messages::feed(s.screen)) {
+    button(8,200,70,32,s.screen==Screen::Thread?"REPLY":s.screen==Screen::Directs?"NEW DM":"WRITE",GREEN,true);
+    snprintf(text,sizeof(text),"DMs (%u)",ui::messages::dmCount(m));
+    button(85,200,70,32,s.screen==Screen::Chat?text:"CHANNEL",CYAN);
+    button(162,200,70,32,"OPTIONS",CYAN);
+  }
   if(pages>1) {
     button(8,240,55,25,"< PREV",CYAN);button(177,240,55,25,"NEXT >",CYAN);
     snprintf(text,sizeof(text),"%u / %u",messagePage+1,pages);label(text,99,247,MUTED,1,12);
   } else if(s.screen==Screen::Settings)label("Blank key restores the public default.",9,240,AMBER,1,37);
   const char* notice=s.error[0]?s.error:m.notice[0]?m.notice:m.messages.status;
   label(notice,9,267,AMBER,1,37);
-  button(8,280,224,32,s.screen==Screen::Menu||s.screen==Screen::Mode?"STOP MESSAGES / HOME":"< BACK",CYAN);
+  button(8,280,224,32,s.screen==Screen::Chat?"HOME / KEEP CHAT OPEN":s.screen==Screen::Mode?"HOME":"< BACK",CYAN);
 }
 void messageBack() {
   if(ui::messages::back(messageState,onAction)==ui::messages::Result::Exit)setPage(Page::Home);
   messagePage=0;focusIndex=-1;dirty=true;
 }
+void applyMessageChoice(ui::messages::Result result) {
+  messagePage=0;focusIndex=-1;
+  if(result==ui::messages::Result::Exit)setPage(Page::Home);
+  if(result==ui::messages::Result::Edit){messageEditor=true;eraseInput();keyPage=0;setPage(Page::Keyboard);}
+}
 void messageTouch(uint16_t x,uint16_t y,const ui::Model& m) {
   if(inside(x,y,8,280,224,32)) {messageBack();return;}
+  if(ui::messages::feed(messageState.screen)) {
+    for(unsigned i=0;i<3;++i)if(inside(x,y,8+i*77,200,70,32)) {
+      applyMessageChoice(ui::messages::feedAction(messageState,i,m));return;
+    }
+  }
   const unsigned count=ui::messages::count(messageState,m),visible=messageVisible();
   const unsigned pages=std::max(1U,(count+visible-1)/visible);
   if(pages>1 && inside(x,y,8,240,55,25)) {messagePage=(messagePage+pages-1)%pages;focusIndex=-1;return;}
   if(pages>1 && inside(x,y,177,240,55,25)) {messagePage=(messagePage+1)%pages;focusIndex=-1;return;}
   for(unsigned i=0;i<visible && messagePage*visible+i<count;++i)if(inside(x,y,8,int(messageRowStart()+i*34),224,30)) {
-    const auto result=ui::messages::choose(messageState,messagePage*visible+i,m,onAction);
-    messagePage=0;focusIndex=-1;
-    if(result==ui::messages::Result::Exit)setPage(Page::Home);
-    else if(result==ui::messages::Result::Edit) {messageEditor=true;eraseInput();keyPage=0;setPage(Page::Keyboard);}
+    applyMessageChoice(ui::messages::choose(messageState,messagePage*visible+i,m,onAction));
     break;
   }
 }
@@ -578,10 +725,10 @@ const char* keyRow(int row) {
 
 void drawKeyboard() {
   heading(messageEditor&&messageState.composing?"COMPOSE / SEND ON SELECTED MESH":"ENTER VALUE / LOCAL SD STORAGE");
-  if (!buffered) gfx().fillRect(0, 110, FRAME_WIDTH, 134, BG);
+  if (!buffered) fillRect(0, 110, LAYOUT_WIDTH, 134, BG);
   label(messageEditor?(messageState.error[0]?messageState.error:ui::messages::editTitle(messageState)):fields[field], 9, 50, messageEditor&&messageState.error[0]?AMBER:GREEN, 1, 36);
-  gfx().fillRoundRect(8, 66, 224, 36, 3, PANEL);
-  gfx().drawRoundRect(8, 66, 224, 36, 3, BORDER);
+  fillRoundRect(8, 66, 224, 36, 3, PANEL);
+  drawRoundRect(8, 66, 224, 36, 3, BORDER);
   char view[35]{};
   const size_t visible = std::min(inputSize, size_t{33});
   const bool secret = messageEditor?ui::messages::secret(messageState):field == 1 || field == 2 || field == 4;
@@ -626,6 +773,17 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
     }
     dirty=true; return;
   }
+  if(volumeDialog) {
+    const auto hit=[&](const Rect& r){return inside(x,y,r.x,r.y,r.w,r.h);};
+    if(hit(VOLUME_TRACK)) {
+      const int offset=std::max(0,std::min(SLIDER_W,int(x)-SLIDER_X));
+      applyVolume((VOLUME_MIN+offset*(VOLUME_MAX-VOLUME_MIN)/SLIDER_W+2)/5*5);
+    }
+    else if(hit(VOLUME_DOWN)) applyVolume(hw::alertVolume()-VOLUME_STEP);
+    else if(hit(VOLUME_UP)) applyVolume(hw::alertVolume()+VOLUME_STEP);
+    else if(hit(VOLUME_DONE)) closeVolume();
+    dirty=true; return;
+  }
   if (page == Page::Home) {
     const bool drive = inside(x, y, 8, 84, 224, 52);
     const bool reconChoice = inside(x, y, 8, 146, 224, 52);
@@ -641,13 +799,26 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
     messageTouch(x,y,m);
   } else if (page == Page::Wardriver || page == Page::Recon) {
     if (page == Page::Wardriver) {
+      if(tab==2 && inside(x,y,8,225,224,24)) {
+        ui::messages::open(messageState,m);messagePage=0;setPage(Page::Messages);return;
+      }
       for (int i = 0; i < 3; ++i) if (inside(x, y, 8 + i * 76, 78, 72, 26)) tab = i;
+    } else if (reconFilterOpen) {
+      // Modal: choose a category, or tap anywhere else to dismiss.
+      for (uint8_t category = 0; category <= LAST_CATEGORY; ++category) {
+        const Rect r = filterOption(category);
+        if (inside(x, y, r.x, r.y, r.w, r.h)) { reconFilter = category; reconPage = 0; break; }
+      }
+      closeReconFilter(); focusIndex = 0;
+      dirty = true; return;
     } else {
       if (inside(x, y, 8, 78, 168, 26)) {
-        reconFilter = (reconFilter + 1) % (LAST_CATEGORY + 1); reconPage = 0;
+        reconFilterOpen = true; focusIndex = reconFilter;
+        dirty = true; return;
       }
       if (inside(x, y, 184, 78, 48, 26) && onAction)
         onAction(ui::Action::ToggleAlerts, m.recon_alerts ? 0 : 1, "");
+      if (hw::alertVolumeAdjustable() && inside(x, y, 184, 108, 48, 24)) { openVolume(); return; }
       uint8_t indices[8];
       const unsigned count = filteredMatches(m, indices);
       const unsigned pages = std::max(1U, (count + 1) / 2);
@@ -669,7 +840,7 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
     }
     if (inside(x, y, 8, 280, 48, 32)) setPage(Page::Home);
     else if (inside(x, y, 64, 280, 108, 32) && modeMatches(m) && onAction)
-      onAction(ui::Action::ToggleSession, 0, "");
+      onAction(m.messages.active?ui::Action::StopMessages:ui::Action::ToggleSession, 0, "");
     else if (inside(x, y, 180, 280, 52, 32)) { settingsParent = page; setPage(Page::Settings); }
   } else if (page == Page::ReconDetail) {
     if (inside(x, y, 8, 280, 224, 32)) setPage(Page::Recon);
@@ -678,8 +849,16 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
     else if(inside(x,y,8,102,224,38)) setPage(Page::Credentials);
     else if(inside(x,y,8,152,224,38)) { powerDialog=true; focusIndex=-1; }
     else if(inside(x,y,8,202,224,32))setPage(Page::MeshSettings);
+    else if(inside(x,y,8,238,224,27)){previewIndex=0;setPage(Page::AlertSounds);}
     else if(inside(x,y,8,280,108,32)) setPage(settingsParent);
     else if(inside(x,y,124,280,108,32) && onAction) onAction(ui::Action::RetryStorage,0,"");
+  } else if(page==Page::AlertSounds) {
+    const unsigned count=tunnel::alerts::galleryCount;
+    if(inside(x,y,8,150,108,36))previewIndex=(previewIndex+count-1)%count;
+    else if(inside(x,y,124,150,108,36))previewIndex=(previewIndex+1)%count;
+    else if(inside(x,y,8,204,224,40) && onAction)onAction(ui::Action::PreviewTone,int(previewIndex),"");
+    else if(hw::alertVolumeAdjustable() && inside(x,y,8,248,224,28)) openVolume();
+    else if(inside(x,y,8,280,224,32))setPage(Page::Settings);
   } else if(page==Page::MeshSettings) {
     for(unsigned i=0;i<ui::mesh_settings::FieldCount;++i)if(inside(x,y,8,65+int(i)*30,224,27)) {
       meshField=i;meshChoice=ui::mesh_settings::selected(i,m);setPage(Page::MeshChoice);break;
@@ -749,9 +928,12 @@ void touchAction(uint16_t x, uint16_t y, const ui::Model& m) {
 
 void back() {
   if(powerDialog) { powerDialog=false; fullClearNeeded=true; dirty=true; return; }
+  if(volumeDialog) { closeVolume(); return; }
+  if(page==Page::Recon && reconFilterOpen) { closeReconFilter(); focusIndex=0; dirty=true; return; }
   if (page == Page::Keyboard) { eraseInput(); setPage(messageEditor?Page::Messages:Page::Credentials);messageEditor=false; }
   else if(page==Page::Messages)messageBack();
   else if(page==Page::MeshChoice) {setPage(Page::MeshSettings);focusIndex=int(meshField);}
+  else if(page==Page::AlertSounds) {setPage(Page::Settings);focusIndex=4;}
   else if(page==Page::MeshSettings) {setPage(Page::Settings);focusIndex=3;}
   else if(page==Page::Credentials) setPage(Page::Settings);
   else if(page==Page::Regions) setPage(regionOnboarding?Page::Home:Page::Settings);
@@ -770,19 +952,31 @@ size_t focusTargets(const ui::Model& m, Rect targets[MAX_TARGETS]) {
     if(!m.shutting_down) { add(16,215,98,32); add(126,215,98,32); }
     return count;
   }
+  if(volumeDialog) {
+    for(const Rect& r:{VOLUME_DOWN,VOLUME_DONE,VOLUME_UP}) add(r.x,r.y,r.w,r.h);
+    return count;
+  }
   if (page == Page::Home) {
     add(8, 84, 224, 52); add(8, 146, 224, 52); add(8, 208, 224, 34);
     add(8,246,224,28);
   } else if(page==Page::Messages) {
     const unsigned items=ui::messages::count(messageState,m),visible=messageVisible();
     for(unsigned i=0;i<visible && messagePage*visible+i<items;++i)add(8,int(messageRowStart()+i*34),224,30);
+    if(ui::messages::feed(messageState.screen))for(unsigned i=0;i<3;++i)add(8+i*77,200,70,32);
     if(items>visible) {add(8,240,55,25);add(177,240,55,25);}
     add(8,280,224,32);
   } else if (page == Page::Wardriver || page == Page::Recon) {
     if (page == Page::Wardriver) {
       for (int i = 0; i < 3; ++i) add(8 + i * 76, 78, 72, 26);
+      if(tab==2)add(8,225,224,24);
+    } else if (reconFilterOpen) {
+      for (uint8_t category = 0; category <= LAST_CATEGORY; ++category) {
+        const Rect r = filterOption(category); add(r.x, r.y, r.w, r.h);
+      }
+      return count;
     } else {
       add(8, 78, 168, 26); add(184, 78, 48, 26);
+      if (hw::alertVolumeAdjustable()) add(184, 108, 48, 24);
       uint8_t indices[8];
       const unsigned countMatches = filteredMatches(m, indices);
       const unsigned pages = std::max(1U, (countMatches + 1) / 2);
@@ -796,8 +990,12 @@ size_t focusTargets(const ui::Model& m, Rect targets[MAX_TARGETS]) {
     add(8, 280, 224, 32);
   } else if (page == Page::Settings) {
     add(8,52,224,38); add(8,102,224,38); add(8,152,224,38);
-    add(8,202,224,32);
+    add(8,202,224,32); add(8,238,224,27);
     add(8,280,108,32); add(124,280,108,32);
+  } else if(page==Page::AlertSounds) {
+    add(8,150,108,36);add(124,150,108,36);add(8,204,224,40);
+    if(hw::alertVolumeAdjustable())add(8,248,224,28);
+    add(8,280,224,32);
   } else if(page==Page::MeshSettings) {
     for(unsigned i=0;i<ui::mesh_settings::FieldCount;++i)add(8,65+int(i)*30,224,27);
     add(8,280,224,32);
@@ -843,8 +1041,8 @@ void drawFocus(const ui::Model& m) {
   if (!count) return;
   if (focusIndex < 0 || static_cast<size_t>(focusIndex) >= count) focusIndex = 0;
   const Rect& r = targets[focusIndex];
-  gfx().drawRoundRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 5, WHITE);
-  gfx().drawRoundRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 4, WHITE);
+  drawRoundRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 5, WHITE);
+  drawRoundRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 4, WHITE);
   previousFocus = r;
   previousFocusDrawn = true;
 }
@@ -864,8 +1062,8 @@ void begin(Handler handler) {
   wasPressed = false;
   touchReleasePending = false; touchReleasedAt = 0;
   page = Page::Home; settingsParent = Page::Home;
-  powerDialog=false; onboardingShown=false; regionOnboarding=false;
-  tab = 0; reconFilter = 0; reconPage = 0;
+  powerDialog=false; volumeDialog=false; onboardingShown=false; regionOnboarding=false;
+  tab = 0; reconFilter = 0; reconPage = 0; reconFilterOpen = false;
   meshField=meshChoice=0;
   messageState=ui::messages::State{};messagePage=0;messageEditor=false;
   focusIndex = -1; focusVisible = false;
@@ -886,20 +1084,7 @@ void begin(Handler handler) {
   }
   gfx().setTextWrap(false, false);
   gfx().setFont(&lgfx::fonts::Font0);
-  // Decode the supplied logo once, then push a tiny cached mark in each header.
-  // The original PNG is embedded unchanged; no scan-time PNG decoding occurs.
-  vtsMark.setPsram(true); vtsMark.setColorDepth(16);
-  if(vtsMark.createSprite(26,30)) {
-    // Preserve the supplied black/transparent artwork on a legible light badge.
-    vtsMark.fillScreen(0xffff);
-    const size_t length=vtsEnd-vtsStart;
-    if(length>24) {
-      const uint32_t w=(uint32_t(vtsStart[16])<<24)|(uint32_t(vtsStart[17])<<16)|(uint32_t(vtsStart[18])<<8)|vtsStart[19];
-      const uint32_t h=(uint32_t(vtsStart[20])<<24)|(uint32_t(vtsStart[21])<<16)|(uint32_t(vtsStart[22])<<8)|vtsStart[23];
-      if(w && h && w<=4096 && h<=4096)
-        vtsReady=vtsMark.drawPng(vtsStart,length,0,0,26,30,0,0,std::min(26.0f/w,30.0f/h));
-    }
-  }
+
 }
 
 void navigation(uint8_t events, const Model& model) {
@@ -934,6 +1119,7 @@ void releaseConfigScratch(void*) {}
 void tick(const Model& model) {
   if (!splashShown) {
     splash();
+    batteryIndicator(estimatedBatteryPercent(model.battery));
     present();
     splashShown = true;
     // Count visible time after PNG decoding, independent of scanner startup.
@@ -959,7 +1145,7 @@ void tick(const Model& model) {
     touchReleasePending = false;
     if (!wasPressed) {
       focusVisible = false; focusIndex = -1;
-      touchAction(x, y, model);
+      touchAction(layoutX(x), layoutY(y), model);
     }
     wasPressed = true;
   } else if (wasPressed) {
@@ -967,6 +1153,9 @@ void tick(const Model& model) {
     else if (now - touchReleasedAt >= TOUCH_RELEASE_MS) { wasPressed = false; touchReleasePending = false; }
   }
   // Credential screens redraw only on input; capture status refreshes at 2 Hz.
+  static int paintedBattery=-2;
+  const int battery=estimatedBatteryPercent(model.battery);
+  if(battery!=paintedBattery){dirty=true;paintedBattery=battery;}
   if (!dirty && (page == Page::Keyboard || page == Page::ReconDetail || now - paintedAt < 500)) return;
   if (!pagePainted || paintedPage != page) fullClearNeeded = true;
   gfx().startWrite();
@@ -974,14 +1163,15 @@ void tick(const Model& model) {
   // clearing the whole display. Buffered rendering clears only offscreen RAM.
   if (!buffered && !fullClearNeeded && previousFocusDrawn) {
     const Rect& r = previousFocus;
-    gfx().drawRoundRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 5, BG);
-    gfx().drawRoundRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 4, BG);
+    drawRoundRect(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 5, BG);
+    drawRoundRect(r.x - 1, r.y - 1, r.w + 2, r.h + 2, 4, BG);
   }
   if (page == Page::Home) home(model);
   else if (page == Page::Wardriver) wardriver(model);
   else if (page == Page::Recon) recon(model);
   else if (page == Page::ReconDetail) reconDetail();
   else if (page == Page::Settings) settings(model);
+  else if (page == Page::AlertSounds) alertSounds();
   else if (page == Page::MeshSettings) meshSettings(model);
   else if (page == Page::MeshChoice) meshChoices(model);
   else if(page==Page::Messages)messageScreen(model);
@@ -989,7 +1179,9 @@ void tick(const Model& model) {
   else if (page == Page::Regions) regions(model);
   else drawKeyboard();
   if(powerDialog || model.shutting_down) powerPopup(model);
+  else if(volumeDialog) volumePopup();
   drawFocus(model);
+  batteryIndicator(battery);
   gfx().endWrite();
   present();
   paintedPage = page;

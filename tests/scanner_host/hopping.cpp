@@ -30,8 +30,13 @@ bool busAvailable=true,busHeld=false;
 int xSemaphoreTake(SemaphoreHandle_t,unsigned){if(!busAvailable || busHeld)return 0;busHeld=true;return pdTRUE;}
 void xSemaphoreGive(SemaphoreHandle_t){busHeld=false;}
 namespace board {
-constexpr bool LORA_SHARED_WITH_SD=true,LORA_USE_LDO=false;
+constexpr bool LORA_USE_LDO=false;
 #if defined(LORA_TUNNEL_CARDPUTER_ADV)
+constexpr bool LORA_SHARED_WITH_SD=true;
+#else
+constexpr bool LORA_SHARED_WITH_SD=false;
+#endif
+#if defined(LORA_TUNNEL_CARDPUTER_ADV) || defined(LORA_TUNNEL_WIO_L2_PRO)
 constexpr float LORA_TCXO_VOLTS=3.0f;
 #else
 constexpr float LORA_TCXO_VOLTS=1.8f;
@@ -132,7 +137,8 @@ void choosePreset(const char* name,std::uint16_t slot=0){
 }
 int main(){using namespace tunnel;
   reset();nowMs=29999;serviceRadioHop();expect(radioSlot==0 && radio.tunes==0,"no retune before dwell expires");
-  nowMs=30000;busAvailable=false;serviceRadioHop();expect(radioSlot==0 && radio.tunes==0,"SD contention defers retune");
+  nowMs=30000;busAvailable=false;serviceRadioHop();if(board::LORA_SHARED_WITH_SD)expect(radioSlot==0 && radio.tunes==0,"SD contention defers retune");
+  else expect(radioSlot==1 && radioStatus.switches==1,"independent SPI radio retunes while SD is busy");
   busAvailable=true;serviceRadioHop();expect(radioSlot==1 && radioStatus.switches==1,"due idle profile advances to MeshCore");
   expect(radio.sync==0x12 && radio.bandwidth==62.5f && radio.sf==7 && radio.preamble==32,"complete MeshCore PHY settings applied");
   expect(radioStatus.listen_ms[0]==30000 && radioStatus.listen_ms[1]==0,"retune accounts old listening interval to Meshtastic");

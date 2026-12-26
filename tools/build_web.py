@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a two-target installer from independently checked firmware/source artifacts.
+"""Stage a multi-target installer from independently checked firmware/source artifacts.
 
 Does not flash devices, contact upload services, or publish the website.
 Install the pinned host dependency from tools/site-requirements.txt first.
@@ -27,7 +27,7 @@ VERSION_RE = re.compile(r'#define TUNNEL_VERSION "([0-9]+\.[0-9]+\.[0-9]+(?:-bet
 GUIDES = ("USER_GUIDE", "UI_GUIDE", "HARDWARE", "WEB_FLASHER", "RECOVERY",
           "EXPORTS", "RECON", "THIRD_PARTY", "VALIDATION", "LOG_FORMAT",
           "ARCHITECTURE", "TEST_CHECKLIST", "GPS_DIAGNOSTICS", "LORA", "RELINKING", "REGIONS",
-          "COMBINED_MESH", "COMBINED_MESH_VALIDATION", "RELEASE_0_5_0", "RELEASE_0_6_0", "MESSAGING")
+          "COMBINED_MESH", "COMBINED_MESH_VALIDATION", "RELEASE_0_5_0", "RELEASE_0_6_0", "RELEASE_0_6_1", "MESSAGING")
 
 
 import sys
@@ -38,11 +38,22 @@ from package_source import validate_public_messaging, validate_messaging_license
 HELTEC_FACTORY_SHA = "e6905bfe5521e2f9887a9628dcaf55870b8b44cba2c92c1f8e3c671ee1533a77"
 HELTEC_SOURCE_SHA = "519d91704d2572c8b705912bb17105e1dc348e9e3a7db3141ef2f876e558dd85"
 HELTEC_COMMIT = "50da5b915fb75d5e12b2bfaae6f7479a4fafec07"
+WIO_TARGET = "wio-tracker-l2-pro"
+WIO_PARTITIONS = [
+    (1, 2, 0x9000, 0x5000, "nvs"),
+    (1, 0, 0xe000, 0x2000, "otadata"),
+    (0, 0x10, 0x10000, 0x640000, "app0"),
+    (0, 0x11, 0x650000, 0x640000, "app1"),
+    (1, 0x82, 0xc90000, 0x360000, "spiffs"),
+    (1, 3, 0xff0000, 0x10000, "coredump"),
+]
 TARGETS = {
+    WIO_TARGET: {"name": "Seeed Studio Wio Tracker L2 Pro", "flash_bytes": 16777216,
+                 "psram_bytes": 8388608, "filename": "Wio-Tracker-L2-Pro", "guide": "WIO_TRACKER_L2_PRO"},
     TARGET: {"name": "Heltec Expansion V2 / V4-R8", "flash_bytes": 16777216,
-             "psram_bytes": 8388608, "filename": "Heltec-V4-R8-TFT-HIGH-BAND"},
+             "psram_bytes": 8388608, "filename": "Heltec-V4-R8-TFT-HIGH-BAND", "guide": "USER_GUIDE"},
     cardputer.TARGET: {"name": "Cardputer ADV + Cap LoRa-1262", "flash_bytes": 8388608,
-                      "psram_bytes": 0, "filename": "Cardputer-ADV-LoRa1262"},
+                      "psram_bytes": 0, "filename": "Cardputer-ADV-LoRa1262", "guide": "CARDPUTER_ADV"},
 }
 SAFE_SD = ("sdcard/README.md", "sdcard/lora-tunnel/config.example.json",
            "sdcard/lora-tunnel/detection_rules.json", "sdcard/lora-tunnel/detection_rules.example.json",
@@ -68,7 +79,7 @@ def validate_factory(data, version, expected_sha, target=TARGET):
     if target == cardputer.TARGET:
         cardputer.validate_factory(data, version)
         return
-    if target != TARGET:
+    if target not in (TARGET, WIO_TARGET):
         raise ValueError("Unknown hardware target")
     if len(data) < 0x10000 + 256 or len(data) > 16 * 1024 * 1024:
         raise ValueError("Factory length outside the supported image bounds")
@@ -78,12 +89,16 @@ def validate_factory(data, version, expected_sha, target=TARGET):
     if data[0x10000] != 0xE9 or version.encode("ascii") + b"\0" not in data[0x10000:]:
         raise ValueError("Factory is missing the expected application/version")
     if cardputer.validate_image(data) > 0x8000:
-        raise ValueError("Heltec bootloader overlaps partition table")
+        raise ValueError("ESP32-S3 bootloader overlaps partition table")
     app = data[0x10000:]
     if len(app) > 0x640000 or cardputer.validate_image(app) != len(app):
-        raise ValueError("Heltec application integrity or partition size mismatch")
-    if b"heltec-v4-r8-tft\0" not in app and version != "0.3.0-beta.1":
-        raise ValueError("Missing Heltec target identity")
+        raise ValueError("ESP32-S3 application integrity or partition size mismatch")
+    if target == WIO_TARGET:
+        cardputer.validate_partitions(data[0x8000:0x9000], WIO_PARTITIONS)
+    identity = WIO_TARGET if target == WIO_TARGET else "heltec-v4-r8-tft"
+    legacy_heltec = target == TARGET and version == "0.3.0-beta.1"
+    if identity.encode() + b"\0" not in app and not legacy_heltec:
+        raise ValueError("Missing hardware target identity")
 
 
 def read_source(source_zip, version):
@@ -204,7 +219,7 @@ def copy_assets(sources, output):
 def render_guides(sources, output, version, commit, github):
     guides = {"README.md": "README.html", "sdcard/README.md": "SD_SETUP.html"}
     guides.update({"docs/" + name + ".md": name + ".html"
-                   for name in (*GUIDES, "CARDPUTER_ADV", "CARDPUTER_RELEASE", "CARDPUTER_TEST_PROCEDURE", "CARDPUTER_SOFTWARE_VALIDATION", "UPLOADS", "ALERTS")
+                   for name in (*GUIDES, "WIO_TRACKER_L2_PRO", "CARDPUTER_ADV", "CARDPUTER_RELEASE", "CARDPUTER_TEST_PROCEDURE", "CARDPUTER_SOFTWARE_VALIDATION", "UPLOADS", "ALERTS")
                    if "docs/" + name + ".md" in sources})
     (output / "guides").mkdir(parents=True, exist_ok=True)
     for source, dest in guides.items():
@@ -278,7 +293,7 @@ def prepare_target(entry, base, github, local_preview):
             validation_status = cardputer.validate_publication(acceptance, entry["factory_sha256"], entry["app_sha256"], version=version)
         elif not local_preview:
             raise ValueError("Cardputer hardware acceptance is pending; use --local-preview for local preparation only")
-    elif version == "0.3.0-beta.1":
+    elif target == TARGET and version == "0.3.0-beta.1":
         # The original Heltec binary/source pair is preserved, not rebuilt or relabelled.
         if version != "0.3.0-beta.1" or entry["factory_sha256"] != HELTEC_FACTORY_SHA or commit != HELTEC_COMMIT or entry["source_sha256"] != HELTEC_SOURCE_SHA:
             raise ValueError("Heltec catalog entry must preserve the published 0.3.0-beta.1 release")
@@ -287,19 +302,19 @@ def prepare_target(entry, base, github, local_preview):
         _, sd_data = checked_file(entry["sd"], "aa23af1f6c096b45d0c43f82f8cbca2047ba6535c9ed2f3ab0606bee5dd83a33", base)
     else:
         if digest(factory[0x10000:]) != entry.get("app_sha256"):
-            raise ValueError("Heltec application does not match the publication record")
-        if entry.get("app"):
+            raise ValueError("Application does not match the publication record")
+        if target == WIO_TARGET or entry.get("app"):
             _, app = checked_file(entry["app"], entry["app_sha256"], base)
             if app != factory[0x10000:]:
-                raise ValueError("Heltec Launcher image must be the matching factory application")
+                raise ValueError("Launcher image must be the matching factory application")
         if public_enabled:
             if not entry.get("acceptance"):
-                raise ValueError("Heltec public release requires a publication record")
+                raise ValueError("Public release requires a publication record")
             acceptance = json.loads((base / entry["acceptance"]).read_text(encoding="utf-8"))
             validation_status = cardputer.validate_publication(
                 acceptance, entry["factory_sha256"], entry["app_sha256"], target=target, version=version)
         elif not local_preview:
-            raise ValueError("Heltec publication record is pending; use --local-preview")
+            raise ValueError("Publication record is pending; use --local-preview")
     factory_name = f"LORA-Tunnel-{version}-{meta['filename']}-FACTORY-0x0.bin"
     app_name = f"LORA-Tunnel-{version}-{meta['filename']}-LAUNCHER-APP.bin" if app is not None else None
     release = {"target": target, "name": meta["name"], "version": version, "channel": channel,
@@ -309,7 +324,7 @@ def prepare_target(entry, base, github, local_preview):
                "sd_file": f"LORA-Tunnel-{version}-SD-setup.zip",
                "relink_url": relink_url, "relink_sha256": entry["relink_sha256"],
                "public_enabled": public_enabled, "hardware_validation": validation_status if public_enabled else "pending",
-               "guide": f"targets/{target}/guides/" + ("CARDPUTER_ADV.html" if target == cardputer.TARGET else "USER_GUIDE.html"),
+               "guide": f"targets/{target}/guides/{meta['guide']}.html",
                "manifest": f"firmware/{target}/manifest.json"}
     if app_name:
         release.update(app_file=app_name, app_sha256=entry["app_sha256"], app_bytes=len(app))
@@ -362,8 +377,8 @@ def build(args):
     site_sources = read_source(site_path, site["version"])
     validate_commit(site_sources, site["source_commit"])
     entries = spec["targets"]
-    if len(entries) != 2 or {e["target"] for e in entries} != set(TARGETS):
-        raise ValueError("Catalog must contain exactly the Heltec and Cardputer ADV targets")
+    if len(entries) != len(TARGETS) or {e["target"] for e in entries} != set(TARGETS):
+        raise ValueError("Catalog must contain one entry per supported target")
     prepared = [prepare_target(entry, base, github, args.local_preview) for entry in entries]
     output = args.output.resolve()
     if output == ROOT or (output.is_relative_to(ROOT) and output.relative_to(ROOT).parts[0] not in ("build-output", "dist")):
@@ -412,7 +427,10 @@ def build(args):
         (target_dir / "style.css").write_bytes(site_sources["web/style.css"])
         (target_dir / "LICENSE.txt").write_bytes(sources["LICENSE"])
         (target_dir / "index.html").write_text('<!doctype html><meta charset="utf-8"><a href="../../index.html#install">Choose hardware and install LORA Tunnel</a>', encoding="utf-8")
-        render_guides(sources, target_dir, release["version"], release["source_commit"], github)
+        if release["version"] == site["version"]:
+            render_guides(site_sources, target_dir, site["version"], site["source_commit"], github)
+        else:
+            render_guides(sources, target_dir, release["version"], release["source_commit"], github)
         if release["target"] == TARGET:
             # Existing integration URLs keep their Heltec-only contract.
             legacy_manifest = json.loads(json.dumps(manifest))

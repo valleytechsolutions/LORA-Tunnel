@@ -18,6 +18,7 @@ struct Record {
   Delivery delivery=Delivery::Received;
   std::uint32_t id=0, peer=0;
   bool outgoing=false, direct=false, authenticated=false;
+  std::uint8_t peer_key[32]{}; // Exact identity for private replies and conversation history.
   char name[NameBytes+1]{}, text[TextBytes+1]{};
 };
 // Main-loop-owned records: UI may read until its tick returns, never retain or

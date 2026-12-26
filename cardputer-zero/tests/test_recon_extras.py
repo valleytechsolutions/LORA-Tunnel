@@ -23,7 +23,7 @@ def ad(kind, data):
 class Sound:
     plays = 0
 
-    def play(self):
+    def play(self, cue):
         self.plays += 1
 
 
@@ -66,7 +66,7 @@ class ClassifierExtrasTests(unittest.TestCase):
 
     def test_find_my_away_from_owner(self):
         separated = recon.classify_ble(PUBLIC, 1, ad(0xff, [0x4c, 0, 0x12, 0x19] + [0] * 25))
-        self.assertEqual((separated["category"], separated["owner"]), ("airtag", "away from owner"))
+        self.assertEqual((separated["category"], separated["owner"]), ("airtag", "separation advert"))
         service_only = recon.classify_ble(PUBLIC, 1, ad(3, [0x44, 0xfd]))
         self.assertEqual(service_only["category"], "airtag")
         self.assertNotIn("owner", service_only)
@@ -95,6 +95,29 @@ class IncidentTests(unittest.TestCase):
         self.assertEqual(conflicts.peer(twin["bssid"], 130.0), home["bssid"])
         self.assertIsNone(conflicts.peer(home["bssid"], 130.0))
         self.assertIsNone(conflicts.peer(twin["bssid"], 400.0))
+
+    def test_changed_or_unknown_security_clears_conflicts(self):
+        conflicts = SsidConflicts(limit=2)
+        home = {"bssid": "AA:BB:CC:00:00:01", "ssid": "Home", "security": "WPA2"}
+        twin = dict(home, bssid="AA:BB:CC:00:00:02", security="open")
+        for t in (1, 9):
+            for item in (home, twin):
+                conflicts.observe(item, t)
+        self.assertEqual(conflicts.peer(twin["bssid"], 10), home["bssid"])
+        conflicts.observe(dict(home, security="unknown"), 12)
+        self.assertIsNone(conflicts.peer(twin["bssid"], 13))
+        self.assertIsNone(conflicts.observe(dict(home, bssid="invalid"), 14))
+        for i in range(20):
+            conflicts.observe(dict(home, bssid="AA:BB:CC:DD:00:%02X" % i), i + 20)
+        self.assertEqual(len(conflicts.aps), 2)
+        self.assertIsNone(conflicts.peer(twin["bssid"], 42))
+
+    def test_busy_advert_cache_stays_bounded(self):
+        bursts = AdvertBursts(limit=32)
+        for i in range(10000):
+            bursts.observe("tracker", PUBLIC, i, 10 + i * 0.0001)
+        self.assertEqual(len(bursts.known), 32)
+        self.assertLessEqual(len(bursts.recent["tracker"]), 32)
 
     def test_mesh_and_mixed_security_are_normal(self):
         conflicts = SsidConflicts()
@@ -148,6 +171,27 @@ class EngineExtrasTests(unittest.TestCase):
         self.assertEqual(r.alerts[0]["category"], "eviltwin")
         self.assertEqual(sound.plays, 1)
 
+    def test_persistent_conflict_respects_quiet_time_and_clears_on_change(self):
+        r, sound = make()
+        home = {"bssid": "AA:BB:CC:00:00:01", "ssid": "Home", "security": "WPA2"}
+        twin = dict(home, bssid="AA:BB:CC:00:00:02", security="open")
+        for t in range(1000, 1800, 8):
+            r.observe("wifi", home, now=t)
+            r.observe("wifi", twin, now=t)
+        self.assertEqual(sound.plays, 1)
+        r.observe("wifi", dict(twin, ssid="Guest"), now=1800)
+        device = r.devices["wifi", twin["bssid"]]
+        self.assertIsNone(device["category"])
+        self.assertNotIn("peer", device)
+        self.assertNotIn("evidence", device)
+
+    def test_high_threshold_suppresses_medium_burst(self):
+        r, sound = make(recon_display_min="high")
+        r._burst_incident("apple", (12, 3), -55, 1000)
+        self.assertFalse(r.device_list())
+        self.assertFalse(r.alerts)
+        self.assertEqual(sound.plays, 0)
+
     def test_evil_twin_can_be_turned_off(self):
         r, _ = make(recon_categories=["flock"])
         r.directory = None
@@ -191,10 +235,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config.load(path)["recon_categories"], ["flock"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class UIExtrasTests(unittest.TestCase):
     def test_incident_and_twin_details_render(self):
         from lora_tunnel_zero.demo import DemoRadio
@@ -224,7 +264,7 @@ class UIExtrasTests(unittest.TestCase):
             self.assertIn(expected, [row[0] for row in detail.rows(app)])
             app.push(detail)
             app.compose()
-            consumed = detail.handle(ScriptedInput(["F"]).queue[0], app)
+            consumed = detail.handle(ScriptedInput(["G"]).queue[0], app)
             self.assertEqual(isinstance(app.screen, recon_screens.Finder), key[1] != "BURST FASTPAIR")
             if consumed and isinstance(app.screen, recon_screens.Finder):
                 app.pop()
@@ -234,3 +274,7 @@ class UIExtrasTests(unittest.TestCase):
             app.screen.handle(ScriptedInput(["DOWN"]).queue[0], app)
         app.compose()
         self.assertEqual(app.screen.index, 17)
+
+
+if __name__ == "__main__":
+    unittest.main()

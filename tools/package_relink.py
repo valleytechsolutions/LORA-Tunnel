@@ -198,7 +198,7 @@ def main():
     pack.add_argument("--root", type=Path, default=ROOT)
     pack.add_argument("--core-dir", type=Path,
                       help="Explicit matching PlatformIO core/dependency directory; defaults to ROOT/.pio-core (environment variables are not used)")
-    pack.add_argument("--env", choices=(ENV, CARDPUTER_ENV), default=ENV)
+    pack.add_argument("--env", choices=(ENV, CARDPUTER_ENV, "wio-tracker-l2-pro"), default=ENV)
     pack.add_argument("--build", type=Path, help="Exact matching build-output directory; defaults to .pio/build/ENV")
     check = commands.add_parser("verify")
     check.add_argument("archive", type=Path)
