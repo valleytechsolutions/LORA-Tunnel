@@ -6,7 +6,7 @@ NetworkManager's `nmcli` as the fallback. BLE comes from BlueZ over D-Bus
 never connects, pairs or probes. Everything runs as the normal user.
 """
 
-from collections import deque
+from collections import OrderedDict, deque
 import json
 import math
 import os
@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import threading
 import time
+import zlib
 
 from . import recon
 from .sounds import AlertSound, detection_cue
@@ -28,6 +29,10 @@ ALERT_REPEAT = 300.0
 FOLLOW_MIN_SECONDS = 600
 FOLLOW_MIN_METERS = 800
 MAX_DEVICES = 2000
+TWIN_HITS, TWIN_RECENT, TWIN_HOLD, TWIN_QUIET = 2, 20.0, 120.0, 1800.0
+BURST_WINDOW, BURST_ADDRESSES, BURST_VARIANTS, BURST_QUIET = 5.0, 12, 24, 600.0
+BURST_NAMES = {"apple": "Apple pop-up adverts", "fastpair": "Google Fast Pair adverts",
+               "swiftpair": "Microsoft Swift Pair adverts", "tracker": "Tracker adverts"}
 
 
 class ReconUnavailable(RuntimeError):
@@ -367,6 +372,96 @@ class WigleWriter:
             pass
 
 
+# ------------------------------------------------------------------ incidents
+class SsidConflicts:
+    """Require repeated observations of both an open and a secured AP with the same name."""
+
+    def __init__(self, limit=512):
+        self.limit = limit
+        self.aps = OrderedDict()
+
+    def observe(self, item, now):
+        bssid, ssid = item.get("bssid", ""), item.get("ssid", "")
+        mac = recon.parse_mac(bssid)
+        security = str(item.get("security") or "").strip().lower()
+        if not mac or mac[0] & 1 or not ssid or security in ("", "unknown", "?"):
+            self.aps.pop(bssid, None)
+            return None
+        state = (ssid, security in ("open", "--", "none"))
+        ap = self.aps.get(bssid)
+        if ap is None or ap["state"] != state or now - ap["last"] > 30:
+            ap = self.aps[bssid] = {"state": state, "hits": 0}
+        self.aps.move_to_end(bssid)
+        if len(self.aps) > self.limit:
+            self.aps.popitem(last=False)
+        if not ap["hits"] or ap["last"] != now:
+            ap["hits"] += 1
+        ap["last"] = now
+        if ap["hits"] < TWIN_HITS:
+            return None
+        for other, peer in reversed(self.aps.items()):
+            if now - peer["last"] > TWIN_RECENT:
+                break
+            if peer["hits"] < TWIN_HITS or peer["state"] != (ssid, not state[1]):
+                continue
+            open_ap, protected = (bssid, other) if state[1] else (other, bssid)
+            fresh = self.peer(open_ap, now) is None
+            self.aps[open_ap]["conflict"] = (protected, now)
+            return (open_ap, protected) if fresh else None
+        return None
+
+    def peer(self, bssid, now):
+        ap = self.aps.get(bssid)
+        if ap and "conflict" in ap:
+            other, seen = ap["conflict"]
+            peer = self.aps.get(other)
+            if (now - seen <= TWIN_HOLD and peer and peer["hits"] >= TWIN_HITS
+                    and peer["state"] == (ap["state"][0], False)):
+                return other
+        return None
+
+
+class AdvertBursts:
+    """Many new BLE addresses or payloads of one pairing kind within seconds: possible advert spam.
+
+    BlueZ keeps reporting a device for a while after its last advert, so an address and payload only
+    count the first time they appear, not each time the cache is read.
+    """
+
+    def __init__(self, memory=120.0, limit=8192):
+        self.memory = memory
+        self.limit = limit
+        self.known = OrderedDict()
+        self.recent = {}
+        self.alerted = {}
+
+    def observe(self, group, address, fingerprint, now):
+        """Returns (addresses, variants) when the group crosses a threshold and may alert, else None."""
+        known = (group, address, fingerprint)
+        last = self.known.get(known)
+        self.known[known] = now
+        self.known.move_to_end(known)
+        if len(self.known) > self.limit:
+            (old_group, addr, fp), _ = self.known.popitem(last=False)
+            self.recent.get(old_group, {}).pop((addr, fp), None)
+        if last is not None and now - last <= self.memory:
+            return None
+        if now - self.alerted.get(group, -BURST_QUIET) < BURST_QUIET:
+            return None
+        entries = self.recent.setdefault(group, OrderedDict())
+        while entries and now - next(iter(entries.values())) > BURST_WINDOW:
+            entries.popitem(last=False)
+        entries[(address, fingerprint)] = now
+        addresses = len({a for a, _ in entries})
+        variants = len({f for _, f in entries})
+        churn = group != "tracker" and variants >= BURST_VARIANTS
+        if addresses >= BURST_ADDRESSES or churn:
+            entries.clear()
+            self.alerted[group] = now
+            return addresses, variants
+        return None
+
+
 # ------------------------------------------------------------------ engine
 def _distance(a, b):
     lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
@@ -399,6 +494,8 @@ class Recon:
         self._wigle = None
         self._cache = {}
         self._seen = set()
+        self._ssids = SsidConflicts()
+        self._bursts = AdvertBursts()
         self.totals = {"wifi": 0, "ble": 0}
 
     # -- configuration -------------------------------------------------
@@ -421,6 +518,8 @@ class Recon:
         self.totals = {"wifi": 0, "ble": 0}
         self.alerts.clear()
         self._cache.clear()
+        self._ssids = SsidConflicts()
+        self._bursts = AdvertBursts()
         self.unseen_alerts = 0
         self.counters = dict(wifi_scans=0, ble_scans=0, observations=0, classified=0, alerts=0, log_errors=0,
                              wigle_rows=0)
@@ -513,24 +612,94 @@ class Recon:
 
     # -- classification and tracking ---------------------------------------
     def classify(self, transport, item):
+        if len(self._cache) >= 8000:
+            self._cache.clear()
         if transport == "wifi":
             key = ("wifi", item["bssid"], item.get("ssid", ""))
-            if key not in self._cache:
-                self._cache[key] = recon.classify_wifi(item["bssid"], item.get("ssid", ""))
-            return self._cache[key]
+            result = self._cache.get(key)
+            if result is None:
+                result = self._cache[key] = recon.classify_wifi(item["bssid"], item.get("ssid", ""))
+            return result
         ad = item.get("raw_ad") or recon.advertisement_from_properties(
             item.get("name"), item.get("uuids", ()), item.get("manufacturer"), item.get("service_data"))
         key = ("ble", item["address"], item.get("address_type", 1), ad)
-        if key not in self._cache:
-            if len(self._cache) > 8000:
-                self._cache.clear()
-            self._cache[key] = recon.classify_ble(item["address"], item.get("address_type", 1), ad)
-        return self._cache[key]
+        result = self._cache.get(key)
+        if result is None:
+            result = self._cache[key] = recon.classify_ble(item["address"], item.get("address_type", 1), ad)
+        return result
+
+    def _twin(self, item, result, now):
+        self._ssids.observe(item, now)
+        peer = self._ssids.peer(item["bssid"], now)
+        if peer is None or not self.enabled("eviltwin") or result.get("confidence", recon.NONE) >= recon.MEDIUM:
+            return result
+        return {"category": "eviltwin", "label": recon.CATEGORY_LABELS["eviltwin"], "confidence": recon.MEDIUM,
+                "confidence_name": recon.CONFIDENCE_NAMES[recon.MEDIUM], "vendor": "", "payload_valid": True,
+                "evidence": "Same name as protected network %s. Possible evil twin or guest "
+                            "network" % peer, "peer": peer}
+
+    def _check_bursts(self, item, result, now):
+        groups = list(result.get("groups", ()))
+        if result.get("category") in ("airtag", "tracker", "ibeacon"):
+            groups.append("tracker")
+        if not groups:
+            return
+        ad = item.get("raw_ad") or recon.advertisement_from_properties(
+            item.get("name"), item.get("uuids", ()), item.get("manufacturer"), item.get("service_data"))
+        fingerprint = zlib.crc32(ad)
+        for group in groups:
+            hit = self._bursts.observe(group, item["address"], fingerprint, now)
+            if hit:
+                self._burst_incident(group, hit, item.get("rssi"), now)
+
+    def _make_room(self):
+        if len(self.devices) >= MAX_DEVICES:
+            oldest = min(self.devices, key=lambda k: self.devices[k]["last_seen"])
+            del self.devices[oldest]
+
+    def _burst_incident(self, group, counts, rssi, now):
+        if not self.enabled("burst") or self.display_min() > recon.MEDIUM:
+            return
+        key = ("ble", "BURST " + group.upper())
+        evidence = "%d new addresses, %d payloads in %d s; possible advert spam, sender unproven" % (
+            counts[0], counts[1], BURST_WINDOW)
+        alert = None
+        with self.lock:
+            device = self.devices.get(key)
+            if device is None:
+                self._make_room()
+                device = self.devices[key] = {"transport": "ble", "address": key[1], "first_seen": now, "count": 0,
+                                              "best_rssi": rssi, "rssi_history": deque(maxlen=60), "places": [],
+                                              "alerted_at": 0.0, "logged_at": 0.0, "wigle_at": 0.0,
+                                              "follow": False, "incident": group}
+            device.update(category="burst", confidence=recon.MEDIUM, raw_category="burst", last_seen=now,
+                          rssi=rssi, name=BURST_NAMES[group], label=recon.CATEGORY_LABELS["burst"],
+                          evidence=evidence, vendor="")
+            device["count"] += 1
+            device["rssi_history"].append((now, rssi))
+            self.counters["classified"] += 1
+            if recon.MEDIUM >= self.alert_min():
+                device["alerted_at"] = now
+                alert = {"time": now, "transport": "ble", "address": key[1], "category": "burst",
+                         "label": recon.CATEGORY_LABELS["burst"], "confidence": recon.MEDIUM, "evidence": evidence,
+                         "rssi": rssi, "name": BURST_NAMES[group], "follow": False}
+                self.alerts.appendleft(alert)
+                self.unseen_alerts += 1
+                self.counters["alerts"] += 1
+            self._write({"timestamp": now, "transport": "ble", "incident": "burst", "group": group,
+                         "addresses": counts[0], "variants": counts[1], "rssi_dbm": rssi,
+                         "receiver_gps": self.gps.snapshot(), "alert": bool(alert)})
+        if alert and self.cfg.get("recon_sound", True):
+            self.sound.play(detection_cue(alert))
 
     def observe(self, transport, item, now=None):
         now = time.time() if now is None else now
         address = item["bssid"] if transport == "wifi" else item["address"]
         result = self.classify(transport, item)
+        if transport == "wifi":
+            result = self._twin(item, result, now)
+        else:
+            self._check_bursts(item, result, now)
         category = result.get("category")
         shown = bool(category) and self.enabled(category) and result["confidence"] >= self.display_min()
         gps = self.gps.snapshot()
@@ -544,9 +713,7 @@ class Recon:
                 self._seen.add(key)
                 self.totals[transport] += 1
             if device is None:
-                if len(self.devices) >= MAX_DEVICES:
-                    oldest = min(self.devices, key=lambda k: self.devices[k]["last_seen"])
-                    del self.devices[oldest]
+                self._make_room()
                 device = self.devices[key] = {"transport": transport, "address": address, "first_seen": now,
                                               "count": 0, "best_rssi": rssi, "rssi_history": deque(maxlen=60),
                                               "places": [], "alerted_at": 0.0, "logged_at": 0.0, "wigle_at": 0.0,
@@ -564,9 +731,11 @@ class Recon:
             device["category"] = category if shown else None
             device["confidence"] = result["confidence"] if shown else 0
             device["raw_category"] = category
-            for field in ("label", "evidence", "vendor", "remote_id", "beacon"):
+            for field in ("label", "evidence", "vendor", "remote_id", "beacon", "owner", "peer"):
                 if result.get(field):
                     device[field] = result[field]
+                elif field in ("owner", "peer", "label", "evidence", "vendor"):
+                    device.pop(field, None)
             if isinstance(rssi, (int, float)) and (device["best_rssi"] is None or rssi > device["best_rssi"]):
                 device["best_rssi"] = rssi
                 if gps.get("valid"):
@@ -584,8 +753,9 @@ class Recon:
             if shown and changed:
                 self.counters["classified"] += 1
             alert = None
+            repeat = TWIN_QUIET if category == "eviltwin" else ALERT_REPEAT
             if shown and (result["confidence"] >= self.alert_min() or device["follow"]) and \
-                    now - device["alerted_at"] >= ALERT_REPEAT:
+                    (not device["alerted_at"] or now - device["alerted_at"] >= repeat):
                 device["alerted_at"] = now
                 alert = {"time": now, "transport": transport, "address": address, "category": category,
                          "label": recon.CATEGORY_LABELS[category], "confidence": result["confidence"],
