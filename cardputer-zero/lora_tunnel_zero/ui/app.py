@@ -285,8 +285,12 @@ class App:
         elif name == "meshcore_profile":
             options = [("AUTO", "Automatic", "")]
             for p in profiles.meshcore_profiles(cfg.get("region") or "US"):
-                options.append((p.id.split("-", 1)[1], p.label,
-                                "%.3f SF%d" % (p.frequency_mhz, p.spreading_factor) if p.selectable() else "out of band"))
+                detail = "%.3f SF%d" % (p.frequency_mhz, p.spreading_factor)
+                if not p.selectable():
+                    detail = "out of band"
+                elif not p.in_nominal_band():
+                    detail += " RX only"
+                options.append((p.id.split("-", 1)[1], p.label, detail))
         elif name in ("dwell_seconds", "survey_dwell_seconds"):
             options = [(v, "%d seconds" % v, "") for v in (5, 10, 15, 30, 45, 60, 120, 300)]
         elif name == "backend":

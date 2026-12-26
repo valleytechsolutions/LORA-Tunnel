@@ -46,8 +46,19 @@ class Profile:
         """Compact operator label, e.g. 'MT LongFast' or 'MC Narrow'."""
         return ("MT " if self.protocol == "meshtastic" else "MC ") + self.label
 
-    def selectable(self):
+    def in_nominal_band(self):
         return fits_hardware(self.frequency_hz, self.bandwidth_hz)
+
+    def selectable(self):
+        # Reported working on a U214 in Brazil. Only these MeshCore receive
+        # presets may extend past the nominal upper edge. TX stays in band.
+        return self.in_nominal_band() or (
+            self.protocol == "meshcore" and self.frequency_hz == 923125000
+            and self.bandwidth_hz == 62500 and (self.region, self.id) in {
+                ("BR_902", "meshcore-BR_902-DEFAULT"),
+                ("ANZ", "meshcore-ANZ-SA_WA"),
+                ("ANZ", "meshcore-ANZ-QLD"),
+            })
 
 
 @dataclass(frozen=True)

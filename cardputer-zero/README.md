@@ -166,7 +166,7 @@ Settings are grouped into Radio, Channels, Messaging, Wi-Fi / BLE and Recon. Set
 
 ## Hardware notes
 
-The Cap LoRa-1262 is driven directly: SX1262 on SPI0 CE1 (`/dev/spidev0.1`), BUSY GPIO22, DIO1 GPIO23, RESET GPIO26, the 3.0 V TCXO on DIO3, and the PI4IOE5V6408 RF switch at I²C1 0x43. GNSS is read from `/dev/ttyS0` at 115200 baud, or through gpsd when it's running. The cap covers 868 to 923 MHz, so profiles outside that band (such as `meshcore-US-SOCAL` at 927.875 MHz) are listed as out of band rather than tuned.
+The Cap LoRa-1262 is driven directly: SX1262 on SPI0 CE1 (`/dev/spidev0.1`), BUSY GPIO22, DIO1 GPIO23, RESET GPIO26, the 3.0 V TCXO on DIO3, and the PI4IOE5V6408 RF switch at I²C1 0x43. GNSS is read from `/dev/ttyS0` at 115200 baud, or through gpsd when it's running. The cap’s nominal range is 868 to 923 MHz. Transmission stays within that range. The 923.125 MHz MeshCore profiles for Brazil, South Australia / Western Australia and Queensland are receive-only. Reception was reported on a U214 in Brazil. Other out-of-band profiles such as `meshcore-US-SOCAL` remain unavailable.
 
 ## Build, test and publish
 

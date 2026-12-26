@@ -108,6 +108,14 @@ class EngineSendTests(unittest.TestCase):
         e = Engine(cfg(**changes), radio_factory=factory, gps=GPS(use_uart=False))
         return e, radios
 
+    def test_receive_only_meshcore_never_queues_a_message(self):
+        e, _ = self.make(region="BR_902", mode="meshcore")
+        e.state, e.active = "capturing", meshcore("BR_902")
+        e.radio = DemoRadio(e.active)
+        with self.assertRaisesRegex(mesh_tx.SendError, "Receive-only"):
+            e.send("meshcore", "Public", "test")
+        self.assertTrue(e._tx.empty())
+
     def test_transmit_off_and_not_capturing_are_refused(self):
         e, _ = self.make(tx_enabled=False)
         with self.assertRaises(mesh_tx.SendError):

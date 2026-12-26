@@ -45,6 +45,16 @@ class ProfileTests(unittest.TestCase):
         plan = profiles.scan_plan({"region": "US", "mode": "survey"})
         self.assertTrue(all(p.selectable() for p in plan))
         self.assertNotIn("meshtastic-US-SHORT_TURBO", [p.id for p in plan])  # 926.75 MHz
+        # Brazil's MeshCore public channel at 923.125 MHz is within the cap's reach.
+        br = next(p for p in profiles.meshcore_profiles("BR_902") if p.id == "meshcore-BR_902-DEFAULT")
+        self.assertEqual(br.frequency_hz, 923125000)
+        self.assertTrue(br.selectable())
+        self.assertFalse(br.in_nominal_band())
+        self.assertEqual(profiles.scan_plan({"region": "BR_902", "mode": "meshcore"}), [br])
+        for name in ("ANZ-SA_WA", "ANZ-QLD"):
+            self.assertFalse(profiles.meshcore("ANZ", name).in_nominal_band())
+        self.assertFalse(profiles.meshtastic("JP", "SHORT_SLOW").selectable())
+        self.assertFalse(profiles.fits_hardware(923062500, 125000))
 
     def test_survey_drops_cr_only_duplicates(self):
         plan = profiles.scan_plan({"region": "EU_868", "mode": "survey"})

@@ -187,6 +187,20 @@ class CapTest(unittest.TestCase):
                 self.radio._command(opcode)
         self.spi.xfer2.assert_not_called()
 
+    def test_receive_only_profile_never_opens_tx_window(self):
+        br, = scan_plan({"region": "BR_902", "mode": "meshcore"})
+        self.radio.open()
+        self.radio.allow_tx = True
+        self.spi.xfer2.reset_mock()
+        with self.assertRaisesRegex(RadioError, "Receive-only"):
+            self.radio.transmit(b"hello", br)
+        self.spi.xfer2.assert_not_called()
+        self.radio.tune(br)
+        self.spi.xfer2.reset_mock()
+        with self.assertRaisesRegex(RadioError, "Receive-only"):
+            self.radio.transmit(b"hello")
+        self.spi.xfer2.assert_not_called()
+
     def test_transmit_needs_permission_and_returns_to_receive(self):
         self.radio.open()
         self.spi.xfer2.reset_mock()
