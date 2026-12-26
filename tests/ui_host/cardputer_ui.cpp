@@ -194,7 +194,7 @@ int main(int argc,char** argv) {
   expect(sent.back().action==ui::Action::SaveMeshtasticSlot && sent.back().field==14,"manual frequency slot saves explicitly");
   model.meshtastic_slot=14;const size_t slotCount=sent.size();key(input::KeyCode::Select,model);key(input::KeyCode::Right,model);key(input::KeyCode::Back,model);
   expect(page==Page::MeshSettings && focus==2 && sent.size()==slotCount && model.meshtastic_slot==14,"Escape cancels staged slot edit without saving");
-  focus=3;key(input::KeyCode::Select,model);expect(ui::mesh_settings::count(meshField,model)==2,"Cardputer filters incompatible US-SOCAL MeshCore profile");
+  focus=3;key(input::KeyCode::Select,model);expect(ui::mesh_settings::count(meshField,model)==3,"Cardputer filters incompatible US-SOCAL MeshCore profile and keeps US-SAC_FOOTHILLS");
   key(input::KeyCode::Down,model);capture(output,"mesh-meshcore",model);key(input::KeyCode::Select,model);
   expect(sent.back().action==ui::Action::SaveMeshCoreProfile && sent.back().value=="US-NARROW","regional MeshCore profile saves by name");
   focus=4;key(input::KeyCode::Select,model);for(int i=0;i<4;++i)key(input::KeyCode::Down,model);
