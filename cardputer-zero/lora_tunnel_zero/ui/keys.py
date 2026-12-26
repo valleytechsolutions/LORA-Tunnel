@@ -1,8 +1,11 @@
 """Keyboard input from Linux evdev, mapped to logical keys.
 
-The CardputerZero's TCA8418 keyboard appears as an input device. As on the
-Cardputer ADV, ; . , / double as Up, Down, Left, Right, and ` acts as Escape.
-Text fields read characters directly instead of the arrow aliases.
+The CardputerZero's TCA8418 keyboard appears as an input device. Its arrow
+keys are printed on F, X, Z and C (Up, Down, Left, Right), and outside text
+fields those keys act as arrows without Fn. As on the Cardputer ADV, ; . , /
+also double as Up, Down, Left, Right, and ` acts as Escape. Text fields read
+characters directly instead of the arrow keys and aliases. A USB keyboard's
+letters stay letters.
 
 The built-in keyboard's driver (tca8418_keypad_m5stack) sends its own codes
 for the symbols typed with Sym, for example 70 for "_" and 71 for "-". Several
@@ -95,6 +98,8 @@ def is_builtin(path):
 
 
 ARROW_ALIASES = {";": "UP", ".": "DOWN", ",": "LEFT", "/": "RIGHT", "`": "ESC"}
+# The built-in keyboard's printed arrows: F Up, X Down, Z Left, C Right.
+BUILTIN_ARROWS = {33: "UP", 45: "DOWN", 44: "LEFT", 46: "RIGHT"}
 
 
 class Key:
@@ -182,6 +187,9 @@ class EvdevInput:
         if value == 0:
             return None
         repeat = value == 2
+        navigating = not self.text_mode and not self.ctrl and (self.fn or not self.shift)
+        if builtin and navigating and code in BUILTIN_ARROWS:
+            return Key(BUILTIN_ARROWS[code], CHARS[code][0], repeat)
         if builtin and code in self.sym:
             char = self.sym[code]
         elif code in CHARS:
@@ -189,7 +197,7 @@ class EvdevInput:
         else:
             char = None
         if char:
-            if not self.text_mode and (self.fn or not self.shift) and char in ARROW_ALIASES and not self.ctrl:
+            if navigating and char in ARROW_ALIASES:
                 return Key(ARROW_ALIASES[char], char, repeat)
             return Key(char.upper() if char.isalpha() else char, char, repeat)
         if name:

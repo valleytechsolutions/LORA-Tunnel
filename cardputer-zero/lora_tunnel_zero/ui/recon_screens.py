@@ -56,7 +56,7 @@ class Recon(Screen, ListMixin):
         if r.state == "running":
             return [("Space", "Stop"), ("Enter", "Details"), ("A", "All" if not self.show_all else "Flagged"),
                     ("S", self.SORTS[self.sort].title()), ("Esc", "Home")]
-        return [("Space", "Start"), ("C", "Categories"), ("Esc", "Home")]
+        return [("Space", "Start"), ("G", "Categories"), ("Esc", "Home")]
 
     def render(self, c, app):
         app.recon.unseen_alerts = 0
@@ -170,7 +170,7 @@ class Recon(Screen, ListMixin):
         elif key == "S" and r.state == "running":
             self.sort = (self.sort + 1) % len(self.SORTS)
             self.index = self.top = 0
-        elif key == "C" and r.state != "running":
+        elif key == "G" and r.state != "running":
             app.push(Categories())
         else:
             return super().handle(key, app)
@@ -185,7 +185,7 @@ class ReconDetail(Details):
         self.key = (transport, address)
 
     def hints(self, app):
-        return [("F", "Find it"), ("↑↓", "Scroll"), ("Esc", "Back")]
+        return [("G", "Find it"), ("↑↓", "Scroll"), ("Esc", "Back")]
 
     def rows(self, app):
         device = app.recon.devices.get(self.key)
@@ -258,7 +258,7 @@ class ReconDetail(Details):
         return rows
 
     def handle(self, key, app):
-        if key == "F":
+        if key == "G":
             app.push(Finder(*self.key))
             return True
         return super().handle(key, app)
