@@ -45,6 +45,9 @@ constexpr MeshCoreProfile meshCoreProfiles[] = {
   {"EU_868","EU_868-NARROW",869.618,62.5,8,8},
   {"EU_868","EU_868-SF7",869.618,62.5,7,5},
   {"EU_868","EU_868-LEGACY",869.525,250,11,5},
+  // MeshCore app suggestions: https://api.meshcore.nz/api/v1/config
+  {"EU_868","EU_868-CZ_NARROW",869.432,62.5,7,5},
+  {"EU_868","EU_868-PORTUGAL",869.618,62.5,7,6},
   {"ANZ","ANZ-DEFAULT",915.800,250,10,5},
   {"ANZ","ANZ-NARROW",916.575,62.5,7,7},
   {"ANZ","ANZ-MID",915.075,125,9,5},

@@ -82,6 +82,14 @@ class ConfigTests(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp())
         self.path = self.dir / "config.json"
 
+    def test_czech_narrow_config_alias_selects_the_existing_profile(self):
+        for name in ("EU_868-CZ_NARROW", "EU_868-CZECH"):
+            config.save(dict(config.DEFAULTS, region="EU_868", mode="meshcore", meshcore_profile=name), self.path)
+            profile, = profiles.scan_plan(config.load(self.path))
+            self.assertEqual(profile.id, "meshcore-EU_868-CZECH")
+            self.assertEqual((profile.frequency_hz, profile.bandwidth_hz, profile.spreading_factor,
+                              profile.coding_rate), (869432000, 62500, 7, 5))
+
     def test_defaults_and_roundtrip_with_private_mode(self):
         self.assertEqual(config.load(self.path)["region"], "")
         saved = config.save(dict(config.DEFAULTS, region="US", mode="survey"), self.path)

@@ -52,6 +52,12 @@ void test_region_specific_meshcore_selection_and_disabled_config() {
   tunnel::RadioSettings settings;
   TEST_ASSERT_TRUE(parse(R"({"schema":1,"lora":{"enabled":true,"region":"US","mode":"combined","meshcore_profile":"US-NARROW"}})",settings));
   TEST_ASSERT_TRUE(settings.enabled);TEST_ASSERT_EQUAL_STRING("US-NARROW",settings.meshcore_profile);
+  TEST_ASSERT_TRUE(parse(R"({"schema":1,"lora":{"enabled":true,"region":"EU_868","mode":"meshcore","meshcore_profile":"EU_868-CZ_NARROW"}})",settings));
+  TEST_ASSERT_TRUE(settings.enabled);
+  const auto* cz=tunnel::lora_scan::meshCoreProfile(settings.region,settings.meshcore_profile);
+  TEST_ASSERT_NOT_NULL(cz);
+  TEST_ASSERT_TRUE(cz->frequency_mhz==869.432 && cz->bandwidth_khz==62.5 && cz->sf==7 && cz->cr==5);
+  TEST_ASSERT_NULL(tunnel::lora_scan::meshCoreProfile("US",cz->name));
   TEST_ASSERT_FALSE(parse(R"({"schema":1,"lora":{"enabled":true,"region":"US","mode":"combined","meshcore_profile":"EU_868-NARROW"}})",settings));
   TEST_ASSERT_FALSE(parse(R"({"schema":1,"lora":{"enabled":true,"region":"RU","mode":"meshcore"}})",settings));
   TEST_ASSERT_TRUE(parse(R"({"schema":1,"lora":{"enabled":false,"region":"UNSET","mode":"combined"}})",settings));
